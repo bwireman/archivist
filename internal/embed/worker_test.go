@@ -295,6 +295,51 @@ func TestWorkerEmbedsFileQueue(t *testing.T) {
 	}
 }
 
+func TestWorkerFileEmbedsOverlap(t *testing.T) {
+	st := openStore(t)
+	for _, path := range []string{"a.go", "b.go"} {
+		if err := st.ReplaceFileMap(store.FileRecord{
+			Checkout: "/checkout", Path: path, ContentHash: path, IndexedAt: time.Now().UTC(),
+		}, []store.Symbol{{Name: "F", Kind: "function_declaration", Line: 1, Exported: true}}, nil); err != nil {
+			t.Fatal(err)
+		}
+		syms, err := st.SymbolsForFile("/checkout", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.EnqueueFileEmbed("/checkout", path, index.FileEmbedHash(index.FileEmbedText(path, syms))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var current, peak atomic.Int32
+	w := &Worker{
+		Stores: []*store.Store{st},
+		Model:  "test",
+		Embedder: embedFunc(func(context.Context, string) ([]float32, error) {
+			n := current.Add(1)
+			for {
+				old := peak.Load()
+				if n <= old || peak.CompareAndSwap(old, n) {
+					break
+				}
+			}
+			time.Sleep(40 * time.Millisecond)
+			current.Add(-1)
+			return []float32{1, 0, 0, 0}, nil
+		}),
+	}
+	n, err := w.Run(context.Background(), WorkerOptions{Once: true, Concurrency: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Fatalf("embedded %d", n)
+	}
+	if peak.Load() < 2 {
+		t.Fatalf("peak in-flight %d, want 2", peak.Load())
+	}
+}
+
 func TestWorkerSkipsStaleRecordVector(t *testing.T) {
 	st := openStore(t)
 	upsertQueued(t, st, "rec_stale", "Original")

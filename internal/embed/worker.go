@@ -126,7 +126,7 @@ func (w *Worker) drain(ctx context.Context, opts WorkerOptions) (int, error) {
 		}
 	}
 	if len(jobs) == 0 {
-		return w.drainFiles(ctx)
+		return w.drainFiles(ctx, opts)
 	}
 
 	sem := make(chan struct{}, opts.Concurrency)
@@ -153,7 +153,7 @@ func (w *Worker) drain(ctx context.Context, opts WorkerOptions) (int, error) {
 		}(j)
 	}
 	wg.Wait()
-	fn, ferr := w.drainFiles(ctx)
+	fn, ferr := w.drainFiles(ctx, opts)
 	if firstErr == nil {
 		firstErr = ferr
 	}
@@ -215,27 +215,54 @@ func (w *Worker) lookupRecord(id string, prefer *store.Store) (*record.Record, *
 	return nil, nil, nil
 }
 
-func (w *Worker) drainFiles(ctx context.Context) (int, error) {
-	var n int
-	var first error
+func (w *Worker) drainFiles(ctx context.Context, opts WorkerOptions) (int, error) {
+	type job struct {
+		st   *store.Store
+		item store.FileQueueItem
+	}
+	var jobs []job
 	for _, st := range w.Stores {
 		if st == nil {
 			continue
 		}
 		items, err := st.DequeueFileEmbed()
 		if err != nil {
-			return n, err
+			return 0, err
 		}
 		for _, item := range items {
-			ok, err := w.processFile(ctx, st, item)
+			jobs = append(jobs, job{st: st, item: item})
+		}
+	}
+	if len(jobs) == 0 {
+		return 0, nil
+	}
+	conc := opts.Concurrency
+	if conc <= 0 {
+		conc = 1
+	}
+	sem := make(chan struct{}, conc)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var n int
+	var first error
+	for _, j := range jobs {
+		wg.Add(1)
+		go func(j job) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			ok, err := w.processFile(ctx, j.st, j.item)
+			mu.Lock()
+			defer mu.Unlock()
 			if err != nil && first == nil {
 				first = err
 			}
 			if ok {
 				n++
 			}
-		}
+		}(j)
 	}
+	wg.Wait()
 	return n, first
 }
 
