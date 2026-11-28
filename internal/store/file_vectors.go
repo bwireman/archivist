@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/bwireman/archivist/internal/config"
 )
 
 func (s *Store) ensureFileVectors() error {
@@ -294,9 +296,14 @@ func (s *Store) RankFileVectors(checkout string, query []float32, model string, 
 	if s == nil || len(query) == 0 || limit <= 0 {
 		return nil, nil
 	}
+	keys := config.CheckoutAliases(checkout)
+	if len(keys) == 0 {
+		keys = []string{checkout}
+	}
 	rows, err := s.db.Query(`
-SELECT path, embedding FROM file_vectors WHERE checkout = ? AND model = ? AND dim = ?
-`, checkout, model, len(query))
+SELECT path, embedding FROM file_vectors
+WHERE model = ? AND dim = ? AND checkout IN (`+placeholders(len(keys))+`)
+`, append([]any{model, len(query)}, anyArgs(keys)...)...)
 	if noSuchTable(err) {
 		return nil, nil
 	}
@@ -305,7 +312,7 @@ SELECT path, embedding FROM file_vectors WHERE checkout = ? AND model = ? AND di
 	}
 	defer rows.Close()
 	normQ := vectorNorm(query)
-	var ranked []CodeHit
+	best := map[string]CodeHit{}
 	for rows.Next() {
 		var path string
 		var blob []byte
@@ -316,10 +323,17 @@ SELECT path, embedding FROM file_vectors WHERE checkout = ? AND model = ? AND di
 		if score < 0.50 {
 			continue
 		}
-		ranked = append(ranked, CodeHit{Checkout: checkout, Path: path, Cosine: score})
+		if prev, ok := best[path]; ok && prev.Cosine >= score {
+			continue
+		}
+		best[path] = CodeHit{Checkout: checkout, Path: path, Cosine: score}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	ranked := make([]CodeHit, 0, len(best))
+	for _, hit := range best {
+		ranked = append(ranked, hit)
 	}
 	slices.SortFunc(ranked, func(a, b CodeHit) int {
 		return cmp.Or(cmp.Compare(b.Cosine, a.Cosine), cmp.Compare(a.Path, b.Path))

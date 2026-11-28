@@ -843,6 +843,38 @@ func TestSearchCodeNeighborStaysOutOfResults(t *testing.T) {
 	}
 }
 
+func TestSearchCodeMatchesCheckoutAlias(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	canon, err := config.Canonical(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(filepath.Join(dir, "archive.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.SetFileVector(canon, "jar.go", "fixed", "h", []float32{1, 0}); err != nil {
+		t.Fatal(err)
+	}
+	_, code, err := (&retrieve.Engine{Repo: st, Checkout: link, QueryModel: "fixed"}).SearchWithCode(
+		context.Background(), fixedEmbedder{vec: []float32{1, 0}}, retrieve.Options{Query: "jar", TopK: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(code) != 1 || code[0].Path != "jar.go" {
+		t.Fatalf("code %+v", code)
+	}
+}
+
 func openSourceDB(t *testing.T, dir string) *store.Store {
 	t.Helper()
 	db, err := store.Open(config.LegacyIndexPath(dir))

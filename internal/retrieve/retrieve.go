@@ -38,7 +38,7 @@ type Result struct {
 	Record  *record.Record
 	Score   float64
 	Source  string // "fts", "vector", "hybrid"
-	Archive string // extra checkout root; empty for the primary checkout and the home store
+	Archive string // unused on ranked hits; one database has no extra-archive band
 	Cosine  float64
 	Snippet string
 }
@@ -162,7 +162,7 @@ func (e *Engine) search(ctx context.Context, embedder embed.Embedder, opts Optio
 			ids = append(ids, id)
 		}
 	}
-	recs, archives, err := e.lookupRecords(ids)
+	recs, err := e.lookupRecords(ids)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -179,7 +179,6 @@ func (e *Engine) search(ctx context.Context, embedder embed.Embedder, opts Optio
 		if kw.rank == 0 {
 			kw = anyTermRank[id]
 		}
-		archiveRoot := archives[id]
 		hit := vectorHit[id]
 		snippet := kw.snippet
 		if snippet == "" {
@@ -189,11 +188,10 @@ func (e *Engine) search(ctx context.Context, embedder embed.Embedder, opts Optio
 			Record:  rec,
 			Score:   rrfScore(kw.rank, hit.rank),
 			Source:  hitSource(kw.rank, hit.rank),
-			Archive: archiveRoot,
 			Cosine:  hit.cosine,
 			Snippet: snippet,
 		}
-		key := overlayKey(archiveRoot, rec)
+		key := overlayKey(rec)
 		if existing, ok := best[key]; ok && !overlayWins(candidate, existing) {
 			continue
 		}
@@ -208,7 +206,6 @@ func (e *Engine) search(ctx context.Context, embedder embed.Embedder, opts Optio
 	// same query returning the same ordering.
 	slices.SortFunc(results, func(a, b Result) int {
 		return cmp.Or(
-			cmp.Compare(archiveBand(a.Archive), archiveBand(b.Archive)),
 			cmp.Compare(b.Score, a.Score),
 			cmp.Compare(b.Cosine, a.Cosine),
 			cmp.Compare(a.Record.ID, b.Record.ID),
@@ -261,28 +258,16 @@ func hitSource(ftsRank, vectorRank int) string {
 	}
 }
 
-func archiveBand(root string) int {
-	if root != "" {
-		return 1
-	}
-	return 0
-}
-
-func overlayKey(root string, rec *record.Record) string {
+func overlayKey(rec *record.Record) string {
 	base := string(rec.Type) + "/" + rec.Slug
-	checkout := root
 	if rec.Checkout != "" {
-		checkout = rec.Checkout
-	}
-	if checkout != "" {
-		return checkout + "\x00" + base
+		return rec.Checkout + "\x00" + base
 	}
 	return base
 }
 
-func (e *Engine) lookupRecords(ids []string) (map[string]*record.Record, map[string]string, error) {
+func (e *Engine) lookupRecords(ids []string) (map[string]*record.Record, error) {
 	out := make(map[string]*record.Record, len(ids))
-	archives := map[string]string{}
 	remaining := ids
 	for _, src := range e.searchStores() {
 		if len(remaining) == 0 {
@@ -290,7 +275,7 @@ func (e *Engine) lookupRecords(ids []string) (map[string]*record.Record, map[str
 		}
 		found, err := src.db.GetRecordsByIDs(remaining)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		next := make([]string, 0, len(remaining))
 		for _, id := range remaining {
@@ -303,7 +288,7 @@ func (e *Engine) lookupRecords(ids []string) (map[string]*record.Record, map[str
 		}
 		remaining = next
 	}
-	return out, archives, nil
+	return out, nil
 }
 
 func rrfScore(ftsRank, vectorRank int) float64 {
