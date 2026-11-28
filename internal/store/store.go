@@ -658,41 +658,75 @@ ON CONFLICT(record_id) DO UPDATE SET
 	return tx.Commit()
 }
 
-// fillRecordIdentity writes identity fields that are not part of the content
-// hash. Empty incoming values are left alone so a content no-op cannot clear
-// provenance or a checkout that was already set.
 func (s *Store) fillRecordIdentity(stored, next *record.Record) error {
 	checkout := stored.Checkout
-	if next.Checkout != "" && next.Checkout != stored.Checkout {
-		checkout = next.Checkout
-	}
 	slug := stored.Slug
+	supersedes := stored.Supersedes
+	supersededBy := stored.SupersededBy
+	prov := stored.ProvenanceCommit
+	changed := false
+	if next.Checkout != "" && (stored.Checkout == "" || !config.SameCheckout(next.Checkout, stored.Checkout)) {
+		checkout = next.Checkout
+		changed = true
+	}
 	if next.Slug != "" && next.Slug != stored.Slug {
 		slug = next.Slug
+		changed = true
 	}
-	supersedes := stored.Supersedes
 	if len(next.Supersedes) > 0 && !slices.Equal(next.Supersedes, stored.Supersedes) {
 		supersedes = next.Supersedes
+		changed = true
 	}
-	supersededBy := stored.SupersededBy
 	if next.SupersededBy != "" && next.SupersededBy != stored.SupersededBy {
 		supersededBy = next.SupersededBy
+		changed = true
 	}
-	prov := stored.ProvenanceCommit
 	if next.ProvenanceCommit != "" && next.ProvenanceCommit != stored.ProvenanceCommit {
 		prov = next.ProvenanceCommit
+		changed = true
 	}
-	if checkout == stored.Checkout && slug == stored.Slug &&
-		slices.Equal(supersedes, stored.Supersedes) &&
-		supersededBy == stored.SupersededBy && prov == stored.ProvenanceCommit {
-		return nil
+	if !changed {
+		return s.requeueIfGiveup(stored.ID, next.ContentHash)
 	}
-	_, err := s.db.Exec(`
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err = tx.Exec(`
 UPDATE records
 SET checkout = ?, slug = ?, supersedes = ?, superseded_by = ?, provenance_commit = ?, updated_at = ?
 WHERE id = ?`,
 		checkout, slug, encodeJSONList(supersedes), nullString(supersededBy), nullString(prov),
-		time.Now().UTC().Format(time.RFC3339), stored.ID)
+		time.Now().UTC().Format(time.RFC3339), stored.ID); err != nil {
+		return err
+	}
+	if err = requeueGiveupTx(tx, stored.ID, next.ContentHash); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func requeueGiveupTx(tx *sql.Tx, id, contentHash string) error {
+	var n int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM embed_giveup WHERE record_id = ?`, id).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(`DELETE FROM embed_giveup WHERE record_id = ?`, id); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`
+INSERT INTO embed_queue (record_id, text_hash, enqueued_at, attempts, last_error)
+VALUES (?, ?, ?, 0, NULL)
+ON CONFLICT(record_id) DO UPDATE SET
+    text_hash = excluded.text_hash,
+    enqueued_at = excluded.enqueued_at,
+    attempts = 0,
+    last_error = NULL
+`, id, contentHash, time.Now().UTC().Format(time.RFC3339))
 	return err
 }
 
@@ -866,7 +900,7 @@ func (s *Store) DeleteRecordByPath(checkout, path string) error {
 	if links {
 		if _, err := tx.Exec(`
 DELETE FROM record_links
-WHERE from_id = ? OR (to_id = ? AND to_root = ?)`, rec.ID, rec.ID, rec.Checkout); err != nil {
+WHERE from_id = ? OR to_id = ?`, rec.ID, rec.ID); err != nil {
 			return err
 		}
 	}
@@ -1048,26 +1082,15 @@ ON CONFLICT(record_id) DO UPDATE SET attempts = excluded.attempts
 // queue when the same content is written again. An unchanged row with no
 // giveup stays a no-op.
 func (s *Store) requeueIfGiveup(id, contentHash string) error {
-	var n int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM embed_giveup WHERE record_id = ?`, id).Scan(&n); err != nil {
+	tx, err := s.db.Begin()
+	if err != nil {
 		return err
 	}
-	if n == 0 {
-		return nil
-	}
-	if _, err := s.db.Exec(`DELETE FROM embed_giveup WHERE record_id = ?`, id); err != nil {
+	defer func() { _ = tx.Rollback() }()
+	if err = requeueGiveupTx(tx, id, contentHash); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`
-INSERT INTO embed_queue (record_id, text_hash, enqueued_at, attempts, last_error)
-VALUES (?, ?, ?, 0, NULL)
-ON CONFLICT(record_id) DO UPDATE SET
-    text_hash = excluded.text_hash,
-    enqueued_at = excluded.enqueued_at,
-    attempts = 0,
-    last_error = NULL
-`, id, contentHash, time.Now().UTC().Format(time.RFC3339))
-	return err
+	return tx.Commit()
 }
 
 func (s *Store) RecordGiveup(id string, attempts int, lastError string) error {

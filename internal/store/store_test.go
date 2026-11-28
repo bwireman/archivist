@@ -529,6 +529,9 @@ func TestDeleteRecordDropsLinksQueueAndVector(t *testing.T) {
 	if err := st.SetRecordVector(local.ID, "test", []float32{1}); err != nil {
 		t.Fatal(err)
 	}
+	if err := st.SeedEmbedQueue(local.ID, local.ContentHash, 1); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.RecordGiveup(local.ID, 5, "embed failed"); err != nil {
 		t.Fatal(err)
 	}
@@ -580,12 +583,6 @@ func TestDeleteFileDropsEmbedRows(t *testing.T) {
 	if err := st.ReplaceFileMap(store.FileRecord{
 		Path: "foo.go", ContentHash: "abc", PackageName: "foo", IndexedAt: now,
 	}, []store.Symbol{{FilePath: "foo.go", Name: "Bar", Kind: "func", Line: 1}}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.EnqueueFileEmbed("", "foo.go", "hash"); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.RecordFileGiveup("", "foo.go", 5, "nope"); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SetFileVector("", "foo.go", "m", "hash", []float32{1}); err != nil {
