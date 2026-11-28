@@ -170,8 +170,22 @@ func (s *Service) importFile(sourcePath, abs string, fallbackScope record.Scope,
 		}
 	}
 	if ok {
+		// An earlier import could store a repo row with an empty checkout.
+		// The content hash does not include checkout, so a skip would leave
+		// that row visible to every checkout. A real checkout is kept.
+		prevCheckout := existing.Checkout
+		if prevCheckout == "" && parsed.Scope == record.ScopeRepo && s.RepoRoot != "" {
+			existing.Checkout = s.RepoRoot
+		}
 		if existing.ContentHash == parsed.ContentHash {
-			res.Skipped++
+			if existing.Checkout == prevCheckout {
+				res.Skipped++
+				return nil
+			}
+			if err := s.DB.UpsertRecord(existing); err != nil {
+				return err
+			}
+			res.Updated++
 			return nil
 		}
 		parsed.ID = existing.ID

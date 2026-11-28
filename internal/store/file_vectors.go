@@ -72,13 +72,16 @@ ON CONFLICT(checkout, path) DO UPDATE SET
 	return err
 }
 
-// DropFileEmbed removes the queue row and the vector for one file.
+// DropFileEmbed removes the queue row, the vector, and a giveup for one file.
 func (s *Store) DropFileEmbed(checkout, path string) error {
-	if _, err := s.db.Exec(`DELETE FROM file_embed_queue WHERE checkout = ? AND path = ?`, checkout, path); err != nil && !noSuchTable(err) {
-		return err
-	}
-	if _, err := s.db.Exec(`DELETE FROM file_vectors WHERE checkout = ? AND path = ?`, checkout, path); err != nil && !noSuchTable(err) {
-		return err
+	for _, q := range []string{
+		`DELETE FROM file_embed_queue WHERE checkout = ? AND path = ?`,
+		`DELETE FROM file_vectors WHERE checkout = ? AND path = ?`,
+		`DELETE FROM file_embed_giveup WHERE checkout = ? AND path = ?`,
+	} {
+		if _, err := s.db.Exec(q, checkout, path); err != nil && !noSuchTable(err) {
+			return err
+		}
 	}
 	return nil
 }
@@ -218,6 +221,9 @@ ON CONFLICT(checkout, path) DO UPDATE SET
     embedding = excluded.embedding,
     text_hash = excluded.text_hash
 `, checkout, path, model, len(embedding), encodeEmbedding(embedding), textHash); err != nil {
+		return false, err
+	}
+	if _, err = tx.Exec(`DELETE FROM file_embed_giveup WHERE checkout = ? AND path = ?`, checkout, path); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {

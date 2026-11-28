@@ -299,3 +299,53 @@ New body.
 		t.Fatalf("body %q", got.Body)
 	}
 }
+
+func TestImportFillsEmptyCheckout(t *testing.T) {
+	repo := t.TempDir()
+	db, err := store.Open(filepath.Join(t.TempDir(), "archive.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	rec := &record.Record{
+		ID: "rec_empty", Slug: "empty-checkout", Type: record.TypeDecision, Scope: record.ScopeRepo,
+		Title: "Empty", Status: record.StatusAccepted, Body: "Same.",
+		SourcePath: "docs/decisions/empty-checkout.md", ProvenanceCommit: "abc",
+	}
+	rec.ContentHash = record.ContentHash(rec)
+	if err := db.UpsertRecord(rec); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(repo, config.DefaultDecisionsDir, "empty-checkout.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := `---
+id: rec_empty
+type: decision
+scope: repo
+status: accepted
+title: Empty
+---
+
+Same.
+`
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(repo, config.Default(), db)
+	res, err := svc.Import()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Updated != 1 || res.Skipped != 0 {
+		t.Fatalf("updated %d skipped %d imported %d", res.Updated, res.Skipped, res.Imported)
+	}
+	got, ok, err := db.GetRecordByID("rec_empty")
+	if err != nil || !ok {
+		t.Fatalf("get ok=%v err=%v", ok, err)
+	}
+	if got.Checkout != repo || got.ProvenanceCommit != "abc" {
+		t.Fatalf("checkout %q provenance %q", got.Checkout, got.ProvenanceCommit)
+	}
+}

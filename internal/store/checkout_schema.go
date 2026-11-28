@@ -43,21 +43,18 @@ func (s *Store) ensureCheckoutSchema() error {
 	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
 		return err
 	}
+	// Restore even when BeginTx fails. The pool has one connection, so a
+	// leftover OFF applies to the next statement on this store.
+	defer func() { _, _ = conn.ExecContext(ctx, `PRAGMA foreign_keys = ON`) }()
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	if err := swapCheckoutSchema(tx); err != nil {
 		_ = tx.Rollback()
-		_, _ = conn.ExecContext(ctx, `PRAGMA foreign_keys = ON`)
 		return err
 	}
-	if err := tx.Commit(); err != nil {
-		_, _ = conn.ExecContext(ctx, `PRAGMA foreign_keys = ON`)
-		return err
-	}
-	_, err = conn.ExecContext(ctx, `PRAGMA foreign_keys = ON`)
-	return err
+	return tx.Commit()
 }
 
 func swapCheckoutSchema(tx *sql.Tx) error {

@@ -176,8 +176,14 @@ func sqliteDSNExisting(path string) (string, error) {
 
 // sqliteFileDSN builds a file: URI so SQLite applies mode and immutable.
 // Those parameters are ignored on a plain path. This does not set journal mode.
-func sqliteFileDSN(path, mode string, immutable bool) (string, error) {
-	q, err := dsnQuery(path)
+// The path is absolute: a relative Path is parsed as the URI host.
+func sqliteFileDSN(fsPath, mode string, immutable bool) (string, error) {
+	abs, err := filepath.Abs(fsPath)
+	if err != nil {
+		return "", err
+	}
+	abs = filepath.ToSlash(abs)
+	q, err := dsnQuery(abs)
 	if err != nil {
 		return "", err
 	}
@@ -185,7 +191,10 @@ func sqliteFileDSN(path, mode string, immutable bool) (string, error) {
 	if immutable {
 		q.Set("immutable", "1")
 	}
-	u := url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}
+	if !strings.HasPrefix(abs, "/") {
+		abs = "/" + abs
+	}
+	u := url.URL{Scheme: "file", Path: abs, RawQuery: q.Encode()}
 	return u.String(), nil
 }
 
@@ -353,14 +362,24 @@ CREATE TABLE IF NOT EXISTS embed_giveup (
 }
 
 func (s *Store) purgeOrphans() error {
-	if _, err := s.db.Exec(`DELETE FROM embed_queue WHERE record_id NOT IN (SELECT id FROM records)`); err != nil {
-		return err
+	stmts := []string{
+		`DELETE FROM embed_queue WHERE record_id NOT IN (SELECT id FROM records)`,
+		`DELETE FROM record_vectors WHERE record_id NOT IN (SELECT id FROM records)`,
+		`DELETE FROM embed_giveup WHERE record_id NOT IN (SELECT id FROM records)`,
+		`DELETE FROM records_fts WHERE record_id NOT IN (SELECT id FROM records)`,
+		`DELETE FROM file_embed_queue WHERE NOT EXISTS (
+			SELECT 1 FROM files f WHERE f.checkout = file_embed_queue.checkout AND f.path = file_embed_queue.path)`,
+		`DELETE FROM file_vectors WHERE NOT EXISTS (
+			SELECT 1 FROM files f WHERE f.checkout = file_vectors.checkout AND f.path = file_vectors.path)`,
+		`DELETE FROM file_embed_giveup WHERE NOT EXISTS (
+			SELECT 1 FROM files f WHERE f.checkout = file_embed_giveup.checkout AND f.path = file_embed_giveup.path)`,
 	}
-	if _, err := s.db.Exec(`DELETE FROM record_vectors WHERE record_id NOT IN (SELECT id FROM records)`); err != nil {
-		return err
+	for _, q := range stmts {
+		if _, err := s.db.Exec(q); err != nil {
+			return err
+		}
 	}
-	_, err := s.db.Exec(`DELETE FROM records_fts WHERE record_id NOT IN (SELECT id FROM records)`)
-	return err
+	return nil
 }
 
 // ensureFTS rebuilds records_fts from records when meta fts_tokenizer is not
@@ -556,6 +575,14 @@ func (s *Store) UpsertRecord(r *record.Record) error {
 		return err
 	}
 	if found && stored.ContentHash == r.ContentHash && stored.SourcePath == r.SourcePath {
+		// Content hash omits checkout, slug, supersedes, superseded_by, and
+		// provenance. Fill those when the caller set them. An empty incoming
+		// value does not clear a stored one: Remember rebuilds the record
+		// without provenance. Embed text did not change, so the vector and
+		// queue stay.
+		if err := s.fillRecordIdentity(stored, r); err != nil {
+			return err
+		}
 		return s.requeueIfGiveup(r.ID, r.ContentHash)
 	}
 	embedChanged := found && stored.EmbedText() != r.EmbedText()
@@ -631,6 +658,44 @@ ON CONFLICT(record_id) DO UPDATE SET
 	return tx.Commit()
 }
 
+// fillRecordIdentity writes identity fields that are not part of the content
+// hash. Empty incoming values are left alone so a content no-op cannot clear
+// provenance or a checkout that was already set.
+func (s *Store) fillRecordIdentity(stored, next *record.Record) error {
+	checkout := stored.Checkout
+	if next.Checkout != "" && next.Checkout != stored.Checkout {
+		checkout = next.Checkout
+	}
+	slug := stored.Slug
+	if next.Slug != "" && next.Slug != stored.Slug {
+		slug = next.Slug
+	}
+	supersedes := stored.Supersedes
+	if len(next.Supersedes) > 0 && !slices.Equal(next.Supersedes, stored.Supersedes) {
+		supersedes = next.Supersedes
+	}
+	supersededBy := stored.SupersededBy
+	if next.SupersededBy != "" && next.SupersededBy != stored.SupersededBy {
+		supersededBy = next.SupersededBy
+	}
+	prov := stored.ProvenanceCommit
+	if next.ProvenanceCommit != "" && next.ProvenanceCommit != stored.ProvenanceCommit {
+		prov = next.ProvenanceCommit
+	}
+	if checkout == stored.Checkout && slug == stored.Slug &&
+		slices.Equal(supersedes, stored.Supersedes) &&
+		supersededBy == stored.SupersededBy && prov == stored.ProvenanceCommit {
+		return nil
+	}
+	_, err := s.db.Exec(`
+UPDATE records
+SET checkout = ?, slug = ?, supersedes = ?, superseded_by = ?, provenance_commit = ?, updated_at = ?
+WHERE id = ?`,
+		checkout, slug, encodeJSONList(supersedes), nullString(supersededBy), nullString(prov),
+		time.Now().UTC().Format(time.RFC3339), stored.ID)
+	return err
+}
+
 func nullString(s string) sql.NullString {
 	return sql.NullString{String: s, Valid: s != ""}
 }
@@ -683,7 +748,7 @@ func anyArgs(ids []string) []any {
 }
 
 func (s *Store) GetRecordBySlug(slug string) (*record.Record, bool, error) {
-	recs, err := s.recordsBySlug(slug, nil)
+	recs, err := s.recordsBySlug(slug)
 	if err != nil {
 		return nil, false, err
 	}
@@ -692,12 +757,13 @@ func (s *Store) GetRecordBySlug(slug string) (*record.Record, bool, error) {
 
 // RecordBySlug returns the one row with slug whose checkout is empty or listed.
 // Empty checkout is a global or dev row. Another checkout's row is left out.
-// More than one visible row is an error.
+// More than one visible row is an error. Comparison uses SameCheckout, so the
+// filter stays in Go rather than SQL equality.
 func (s *Store) RecordBySlug(slug string, checkouts []string) (*record.Record, bool, error) {
 	if checkouts == nil {
 		checkouts = []string{}
 	}
-	recs, err := s.recordsBySlug(slug, nil)
+	recs, err := s.recordsBySlug(slug)
 	if err != nil {
 		return nil, false, err
 	}
@@ -730,22 +796,8 @@ func oneSlug(slug string, recs []*record.Record) (*record.Record, bool, error) {
 	}
 }
 
-// recordsBySlug lists rows for slug. A nil checkouts argument means every checkout.
-// A non-nil list keeps empty checkout plus those paths.
-func (s *Store) recordsBySlug(slug string, checkouts []string) ([]*record.Record, error) {
-	q := `SELECT ` + recordCols + ` FROM records WHERE slug = ?`
-	args := []any{slug}
-	if checkouts != nil {
-		keys := []string{""}
-		for _, checkout := range checkouts {
-			if checkout != "" {
-				keys = append(keys, checkout)
-			}
-		}
-		q += ` AND checkout IN (` + placeholders(len(keys)) + `)`
-		args = append(args, anyArgs(keys)...)
-	}
-	rows, err := s.db.Query(q, args...)
+func (s *Store) recordsBySlug(slug string) ([]*record.Record, error) {
+	rows, err := s.db.Query(`SELECT `+recordCols+` FROM records WHERE slug = ?`, slug)
 	if err != nil {
 		return nil, err
 	}
@@ -789,30 +841,39 @@ func (s *Store) RecordsByType(t record.Type) ([]*record.Record, error) {
 
 func (s *Store) DeleteRecordByPath(checkout, path string) error {
 	rec, ok, err := s.GetRecordByPath(checkout, path)
+	if err != nil || !ok {
+		return err
+	}
+	links, err := s.tableExists("record_links")
 	if err != nil {
 		return err
 	}
-	if !ok {
-		return nil
-	}
-	_, err = s.db.Exec(`DELETE FROM records_fts WHERE record_id = ?`, rec.ID)
+	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`DELETE FROM embed_queue WHERE record_id = ?`, rec.ID)
-	if err != nil {
+	defer func() { _ = tx.Rollback() }()
+	for _, q := range []string{
+		`DELETE FROM records_fts WHERE record_id = ?`,
+		`DELETE FROM embed_queue WHERE record_id = ?`,
+		`DELETE FROM record_vectors WHERE record_id = ?`,
+		`DELETE FROM embed_giveup WHERE record_id = ?`,
+	} {
+		if _, err := tx.Exec(q, rec.ID); err != nil {
+			return err
+		}
+	}
+	if links {
+		if _, err := tx.Exec(`
+DELETE FROM record_links
+WHERE from_id = ? OR (to_id = ? AND to_root = ?)`, rec.ID, rec.ID, rec.Checkout); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM records WHERE checkout = ? AND source_path = ?`, checkout, path); err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`DELETE FROM record_vectors WHERE record_id = ?`, rec.ID)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.Exec(`DELETE FROM embed_giveup WHERE record_id = ?`, rec.ID)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.Exec(`DELETE FROM records WHERE checkout = ? AND source_path = ?`, checkout, path)
-	return err
+	return tx.Commit()
 }
 
 func (s *Store) RecordCount() (int, error) {
@@ -1500,19 +1561,24 @@ ON CONFLICT(checkout, path) DO UPDATE SET content_hash=excluded.content_hash, pa
 }
 
 func (s *Store) DeleteFile(checkout, path string) error {
-	_, err := s.db.Exec(`DELETE FROM symbols WHERE checkout = ? AND file_path = ?`, checkout, path)
+	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`DELETE FROM symbol_edges WHERE checkout = ? AND from_file = ?`, checkout, path)
-	if err != nil {
-		return err
+	defer func() { _ = tx.Rollback() }()
+	for _, q := range []string{
+		`DELETE FROM symbols WHERE checkout = ? AND file_path = ?`,
+		`DELETE FROM symbol_edges WHERE checkout = ? AND from_file = ?`,
+		`DELETE FROM files WHERE checkout = ? AND path = ?`,
+		`DELETE FROM file_embed_queue WHERE checkout = ? AND path = ?`,
+		`DELETE FROM file_vectors WHERE checkout = ? AND path = ?`,
+		`DELETE FROM file_embed_giveup WHERE checkout = ? AND path = ?`,
+	} {
+		if _, err := tx.Exec(q, checkout, path); err != nil {
+			return err
+		}
 	}
-	_, err = s.db.Exec(`DELETE FROM files WHERE checkout = ? AND path = ?`, checkout, path)
-	if err != nil {
-		return err
-	}
-	return s.DropFileEmbed(checkout, path)
+	return tx.Commit()
 }
 
 func (s *Store) AllFilePaths(checkout string) ([]string, error) {

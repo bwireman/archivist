@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bwireman/archivist/internal/config"
 	"github.com/bwireman/archivist/internal/record"
 	"github.com/bwireman/archivist/internal/store"
 
@@ -450,5 +451,278 @@ func TestOpenReadOnlyRejectsWritesAndReadsFrozenDir(t *testing.T) {
 	got, ok, err = frozen.GetRecordByID(rec.ID)
 	if err != nil || !ok || got.Title != "Read only token" {
 		t.Fatalf("frozen read ok=%v err=%v got=%+v", ok, err, got)
+	}
+}
+
+func TestUpsertFillsIdentityWithoutRequeue(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	rec := &record.Record{
+		ID: "rec_id", Slug: "old-slug", Type: record.TypeDecision, Scope: record.ScopeRepo,
+		Title: "Same", Status: record.StatusAccepted, Body: "same",
+		SourcePath: "docs/decisions/old-slug.md", ProvenanceCommit: "abc",
+	}
+	if err := st.UpsertRecord(rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetRecordVector(rec.ID, "test", []float32{1, 0}); err != nil {
+		t.Fatal(err)
+	}
+	next := *rec
+	next.Checkout = "/repo"
+	next.Slug = "new-slug"
+	next.ProvenanceCommit = ""
+	next.Supersedes = []string{"rec_prev"}
+	if err := st.UpsertRecord(&next); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := st.GetRecordByID(rec.ID)
+	if err != nil || !ok {
+		t.Fatalf("get ok=%v err=%v", ok, err)
+	}
+	if got.Checkout != "/repo" || got.Slug != "new-slug" || got.ProvenanceCommit != "abc" {
+		t.Fatalf("identity %+v", got)
+	}
+	if len(got.Supersedes) != 1 || got.Supersedes[0] != "rec_prev" {
+		t.Fatalf("supersedes %+v", got.Supersedes)
+	}
+	depth, _ := st.QueueDepth()
+	if depth != 0 {
+		t.Fatalf("identity fill requeued, depth %d", depth)
+	}
+	if _, _, ok, err := st.GetRecordVector(rec.ID); err != nil || !ok {
+		t.Fatalf("vector lost ok=%v err=%v", ok, err)
+	}
+}
+
+func TestDeleteRecordDropsLinksQueueAndVector(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	primary := t.TempDir()
+	peer := t.TempDir()
+	localCanon, err := config.Canonical(primary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := &record.Record{
+		ID: "rec_local", Slug: "local", Type: record.TypeDecision, Scope: record.ScopeRepo,
+		Title: "Local", Status: record.StatusAccepted, Body: "gone",
+		SourcePath: "docs/decisions/local.md", Checkout: localCanon,
+	}
+	remote := &record.Record{
+		ID: "rec_remote", Slug: "remote", Type: record.TypeDecision, Scope: record.ScopeRepo,
+		Title: "Remote", Status: record.StatusAccepted, Body: "stay",
+		SourcePath: "docs/decisions/remote.md", Checkout: peer,
+	}
+	if err := st.UpsertRecord(local); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertRecord(remote); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetRecordVector(local.ID, "test", []float32{1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordGiveup(local.ID, 5, "embed failed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertLink(primary, store.Link{Kind: store.LinkRecord, FromID: local.ID, ToRoot: peer, ToID: remote.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertLink(peer, store.Link{Kind: store.LinkRecord, FromID: remote.ID, ToRoot: primary, ToID: local.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertLink(primary, store.Link{Kind: store.LinkPin, ToRoot: peer, ToID: remote.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteRecordByPath(local.Checkout, local.SourcePath); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := st.GetRecordByID(local.ID); err != nil || ok {
+		t.Fatalf("record still present ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := st.EmbedQueueItem(local.ID); err != nil || ok {
+		t.Fatalf("local still queued ok=%v err=%v", ok, err)
+	}
+	if _, _, ok, err := st.GetRecordVector(local.ID); err != nil || ok {
+		t.Fatalf("vector still present ok=%v err=%v", ok, err)
+	}
+	giveups, err := st.EmbedGiveups()
+	if err != nil || len(giveups) != 0 {
+		t.Fatalf("giveups %+v err=%v", giveups, err)
+	}
+	hits, err := st.SearchFTS("Local", 5, store.RecordFilter{})
+	if err != nil || len(hits) != 0 {
+		t.Fatalf("fts %+v err=%v", hits, err)
+	}
+	links, err := st.ListLinks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(links) != 1 || links[0].Kind != store.LinkPin {
+		t.Fatalf("links %+v", links)
+	}
+}
+
+func TestDeleteFileDropsEmbedRows(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Now().UTC()
+	if err := st.ReplaceFileMap(store.FileRecord{
+		Path: "foo.go", ContentHash: "abc", PackageName: "foo", IndexedAt: now,
+	}, []store.Symbol{{FilePath: "foo.go", Name: "Bar", Kind: "func", Line: 1}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EnqueueFileEmbed("", "foo.go", "hash"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordFileGiveup("", "foo.go", 5, "nope"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetFileVector("", "foo.go", "m", "hash", []float32{1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EnqueueFileEmbed("", "foo.go", "hash"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordFileGiveup("", "foo.go", 5, "nope"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteFile("", "foo.go"); err != nil {
+		t.Fatal(err)
+	}
+	n, _ := st.FileCount()
+	if n != 0 {
+		t.Fatalf("files %d", n)
+	}
+	if _, ok, err := st.FileVectorHash("", "foo.go"); err != nil || ok {
+		t.Fatalf("vector ok=%v err=%v", ok, err)
+	}
+	depth, err := st.FileQueueDepth()
+	if err != nil || depth != 0 {
+		t.Fatalf("queue %d err=%v", depth, err)
+	}
+	giveups, err := st.FileEmbedGiveups()
+	if err != nil || len(giveups) != 0 {
+		t.Fatalf("giveups %+v err=%v", giveups, err)
+	}
+}
+
+func TestCommitFileVectorClearsGiveup(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.EnqueueFileEmbed("", "foo.go", "hash"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordFileGiveup("", "foo.go", 3, "earlier"); err != nil {
+		t.Fatal(err)
+	}
+	ok, err := st.CommitFileVector("", "foo.go", "m", "hash", []float32{1, 0})
+	if err != nil || !ok {
+		t.Fatalf("commit ok=%v err=%v", ok, err)
+	}
+	giveups, err := st.FileEmbedGiveups()
+	if err != nil || len(giveups) != 0 {
+		t.Fatalf("giveups %+v err=%v", giveups, err)
+	}
+	if _, ok, err := st.FileVectorHash("", "foo.go"); err != nil || !ok {
+		t.Fatalf("vector ok=%v err=%v", ok, err)
+	}
+}
+
+func TestOpenPurgesOrphanGiveupAndFileVector(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := &record.Record{
+		ID: "rec_ghost", Slug: "ghost", Type: record.TypeDecision, Scope: record.ScopeRepo,
+		Title: "Ghost", Status: record.StatusAccepted, Body: "body",
+		SourcePath: "docs/decisions/ghost.md",
+	}
+	if err := st.UpsertRecord(rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordGiveup(rec.ID, 5, "gave up"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetFileVector("", "gone.go", "m", "h", []float32{1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(0)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`DELETE FROM records WHERE id = ?`, rec.ID); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st, err = store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	giveups, err := st.EmbedGiveups()
+	if err != nil || len(giveups) != 0 {
+		t.Fatalf("giveups %+v err=%v", giveups, err)
+	}
+	if _, ok, err := st.FileVectorHash("", "gone.go"); err != nil || ok {
+		t.Fatalf("orphan file vector ok=%v err=%v", ok, err)
+	}
+}
+
+func TestOpenReadOnlyRelativePath(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "test.db")
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := &record.Record{
+		ID: "rec_rel", Slug: "rel", Type: record.TypeDecision, Scope: record.ScopeRepo,
+		Title: "Relative", Status: record.StatusAccepted, Body: "body",
+		SourcePath: "docs/decisions/rel.md",
+	}
+	if err := st.UpsertRecord(rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(wd) })
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	ro, err := store.OpenReadOnly("test.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	got, ok, err := ro.GetRecordByID(rec.ID)
+	if err != nil || !ok || got.Title != "Relative" {
+		t.Fatalf("relative open ok=%v err=%v got=%+v", ok, err, got)
 	}
 }
