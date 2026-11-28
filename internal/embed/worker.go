@@ -221,26 +221,24 @@ func (w *Worker) drainFiles(ctx context.Context, opts WorkerOptions) (int, error
 		item store.FileQueueItem
 	}
 	var jobs []job
+	var dequeueErr error
 	for _, st := range w.Stores {
 		if st == nil {
 			continue
 		}
 		items, err := st.DequeueFileEmbed()
 		if err != nil {
-			return 0, err
+			dequeueErr = err
+			break
 		}
 		for _, item := range items {
 			jobs = append(jobs, job{st: st, item: item})
 		}
 	}
 	if len(jobs) == 0 {
-		return 0, nil
+		return 0, dequeueErr
 	}
-	conc := opts.Concurrency
-	if conc <= 0 {
-		conc = 1
-	}
-	sem := make(chan struct{}, conc)
+	sem := make(chan struct{}, opts.Concurrency)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var n int
@@ -263,6 +261,9 @@ func (w *Worker) drainFiles(ctx context.Context, opts WorkerOptions) (int, error
 		}(j)
 	}
 	wg.Wait()
+	if first == nil {
+		first = dequeueErr
+	}
 	return n, first
 }
 
