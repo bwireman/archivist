@@ -873,6 +873,23 @@ func TestSearchCodeMatchesCheckoutAlias(t *testing.T) {
 	if len(code) != 1 || code[0].Path != "jar.go" {
 		t.Fatalf("code %+v", code)
 	}
+	if err := st.SetFileVector(link, "lid.go", "fixed", "h", []float32{1, 0}); err != nil {
+		t.Fatal(err)
+	}
+	_, code, err = (&retrieve.Engine{Repo: st, Checkout: canon, QueryModel: "fixed"}).SearchWithCode(
+		context.Background(), fixedEmbedder{vec: []float32{1, 0}}, retrieve.Options{Query: "lid", TopK: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawLid bool
+	for _, hit := range code {
+		if hit.Path == "lid.go" {
+			sawLid = true
+		}
+	}
+	if !sawLid {
+		t.Fatalf("canonical search missed symlink row: %+v", code)
+	}
 }
 
 func openSourceDB(t *testing.T, dir string) *store.Store {

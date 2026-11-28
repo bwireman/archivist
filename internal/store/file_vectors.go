@@ -296,9 +296,9 @@ func (s *Store) RankFileVectors(checkout string, query []float32, model string, 
 	if s == nil || len(query) == 0 || limit <= 0 {
 		return nil, nil
 	}
-	keys := config.CheckoutAliases(checkout)
-	if len(keys) == 0 {
-		keys = []string{checkout}
+	keys, err := s.fileVectorCheckouts(checkout)
+	if err != nil {
+		return nil, err
 	}
 	rows, err := s.db.Query(`
 SELECT path, embedding FROM file_vectors
@@ -342,6 +342,44 @@ WHERE model = ? AND dim = ? AND checkout IN (`+placeholders(len(keys))+`)
 		ranked = ranked[:limit]
 	}
 	return ranked, nil
+}
+
+// fileVectorCheckouts is the query checkout, its canonical path, and any
+// stored checkout that is the same directory. Index may have used either spelling.
+func (s *Store) fileVectorCheckouts(checkout string) ([]string, error) {
+	seen := map[string]struct{}{}
+	var keys []string
+	add := func(k string) {
+		if _, ok := seen[k]; ok {
+			return
+		}
+		seen[k] = struct{}{}
+		keys = append(keys, k)
+	}
+	for _, k := range config.CheckoutAliases(checkout) {
+		add(k)
+	}
+	if len(keys) == 0 {
+		add(checkout)
+	}
+	rows, err := s.db.Query(`SELECT DISTINCT checkout FROM file_vectors`)
+	if noSuchTable(err) {
+		return keys, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var stored string
+		if err := rows.Scan(&stored); err != nil {
+			return nil, err
+		}
+		if config.SameCheckout(stored, checkout) {
+			add(stored)
+		}
+	}
+	return keys, rows.Err()
 }
 
 func (s *Store) HasFileVectorTable() (bool, error) {
