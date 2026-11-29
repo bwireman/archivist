@@ -108,6 +108,9 @@ func (s *Store) FileQueueDepth() (int, error) {
 }
 
 func (s *Store) DequeueFileEmbed() ([]FileQueueItem, error) {
+	if err := s.errClosed(); err != nil {
+		return nil, err
+	}
 	rows, err := s.db.Query(`
 SELECT checkout, path, text_hash, enqueued_at, attempts, COALESCE(last_error,'')
 FROM file_embed_queue ORDER BY enqueued_at`)

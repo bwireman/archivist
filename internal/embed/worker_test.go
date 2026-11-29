@@ -413,6 +413,65 @@ func TestWorkerGiveupLeavesReplacedRecord(t *testing.T) {
 	}
 }
 
+func TestWorkerFinishesRecordsWhenLaterDequeueFails(t *testing.T) {
+	first := openStore(t)
+	second := openStore(t)
+	upsertQueued(t, first, "rec_first", "First")
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+	w := &Worker{Stores: []*store.Store{first, second}, Embedder: &FakeEmbedder{Dim: 4}, Model: "test"}
+	n, err := w.drain(context.Background(), WorkerOptions{Concurrency: 1})
+	if err == nil {
+		t.Fatal("expected dequeue error")
+	}
+	if n != 1 {
+		t.Fatalf("embedded %d", n)
+	}
+	if _, _, ok, err := first.GetRecordVector("rec_first"); err != nil || !ok {
+		t.Fatalf("vector ok=%v err=%v", ok, err)
+	}
+}
+
+func TestWorkerRetriesReplacedHash(t *testing.T) {
+	st := openStore(t)
+	upsertQueued(t, st, "rec_live", "Original")
+	rec, ok, err := st.GetRecordByID("rec_live")
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	var replaced atomic.Bool
+	w := &Worker{
+		Stores: []*store.Store{st},
+		Model:  "test",
+		Embedder: embedFunc(func(_ context.Context, text string) ([]float32, error) {
+			if strings.Contains(text, "Original") && replaced.CompareAndSwap(false, true) {
+				updated := *rec
+				updated.Body = "newer body"
+				updated.ContentHash = ""
+				if err := st.UpsertRecord(&updated); err != nil {
+					return nil, err
+				}
+			}
+			return []float32{1, 0, 0, 0}, nil
+		}),
+	}
+	n, err := w.Run(context.Background(), WorkerOptions{Concurrency: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("embedded %d", n)
+	}
+	depth, err := st.QueueDepth()
+	if err != nil || depth != 0 {
+		t.Fatalf("queue %d err %v", depth, err)
+	}
+	if _, _, found, err := st.GetRecordVector("rec_live"); err != nil || !found {
+		t.Fatalf("vector found=%v err=%v", found, err)
+	}
+}
+
 func TestWorkerSkipsStaleFileVector(t *testing.T) {
 	st := openStore(t)
 	if err := st.ReplaceFileMap(store.FileRecord{

@@ -69,6 +69,7 @@ func (w *Worker) Run(ctx context.Context, opts WorkerOptions) (int, error) {
 		if err := ctx.Err(); err != nil {
 			return total, err
 		}
+		before := w.queueSnap()
 		n, err := w.drain(ctx, opts)
 		total += n
 		if opts.Once {
@@ -77,14 +78,43 @@ func (w *Worker) Run(ctx context.Context, opts WorkerOptions) (int, error) {
 		if w.queueDepth() == 0 {
 			return total, err
 		}
-		if n == 0 {
-			if err != nil {
-				return total, err
-			}
+		if n == 0 && err != nil {
+			return total, err
+		}
+		if n == 0 && w.queueSnap() == before {
 			return total, fmt.Errorf("embed queue not draining (%d items remain)", w.queueDepth())
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
+}
+
+// queueSnap is the record and file hashes still queued. A replaced hash
+// changes the snap, so the default loop embeds that new text instead of
+// treating the skip as a stuck queue.
+func (w *Worker) queueSnap() string {
+	var b strings.Builder
+	for _, st := range w.Stores {
+		if st == nil {
+			continue
+		}
+		items, err := st.DequeueEmbed(0)
+		if err != nil {
+			fmt.Fprintf(&b, "record-err %p\n", st)
+			continue
+		}
+		for _, item := range items {
+			fmt.Fprintf(&b, "r %s %s\n", item.RecordID, item.TextHash)
+		}
+		files, err := st.DequeueFileEmbed()
+		if err != nil {
+			fmt.Fprintf(&b, "file-err %p\n", st)
+			continue
+		}
+		for _, item := range files {
+			fmt.Fprintf(&b, "f %s %s %s\n", item.Checkout, item.Path, item.TextHash)
+		}
+	}
+	return b.String()
 }
 
 func (w *Worker) queueDepth() int {
@@ -113,20 +143,26 @@ func (w *Worker) drain(ctx context.Context, opts WorkerOptions) (int, error) {
 		item store.QueueItem
 	}
 	var jobs []job
+	var dequeueErr error
 	for _, st := range w.Stores {
 		if st == nil {
 			continue
 		}
 		batch, err := st.DequeueEmbed(0)
 		if err != nil {
-			return 0, err
+			dequeueErr = err
+			break
 		}
 		for _, item := range batch {
 			jobs = append(jobs, job{st: st, item: item})
 		}
 	}
 	if len(jobs) == 0 {
-		return w.drainFiles(ctx, opts)
+		n, err := w.drainFiles(ctx, opts)
+		if err == nil {
+			err = dequeueErr
+		}
+		return n, err
 	}
 
 	sem := make(chan struct{}, opts.Concurrency)
@@ -156,6 +192,9 @@ func (w *Worker) drain(ctx context.Context, opts WorkerOptions) (int, error) {
 	fn, ferr := w.drainFiles(ctx, opts)
 	if firstErr == nil {
 		firstErr = ferr
+	}
+	if firstErr == nil {
+		firstErr = dequeueErr
 	}
 	return done + fn, firstErr
 }

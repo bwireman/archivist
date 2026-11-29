@@ -1351,7 +1351,17 @@ type QueueItem struct {
 	LastError  string
 }
 
+func (s *Store) errClosed() error {
+	if s == nil || s.db == nil {
+		return errors.New("store is closed")
+	}
+	return nil
+}
+
 func (s *Store) QueueDepth() (int, error) {
+	if err := s.errClosed(); err != nil {
+		return 0, err
+	}
 	var n int
 	err := s.db.QueryRow(`SELECT COUNT(*) FROM embed_queue`).Scan(&n)
 	return n, err
@@ -1359,6 +1369,9 @@ func (s *Store) QueueDepth() (int, error) {
 
 // DequeueEmbed peeks queued items oldest-first. limit <= 0 returns the whole queue.
 func (s *Store) DequeueEmbed(limit int) ([]QueueItem, error) {
+	if err := s.errClosed(); err != nil {
+		return nil, err
+	}
 	q := `SELECT record_id, text_hash, enqueued_at, attempts, COALESCE(last_error,'')
 FROM embed_queue ORDER BY enqueued_at`
 	var rows *sql.Rows
