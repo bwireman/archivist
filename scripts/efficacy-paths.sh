@@ -11,6 +11,12 @@ efficacy_project() {
   realpath "$(efficacy_work)/project"
 }
 
+# Cursor ~/.cursor/projects/<slug> for an absolute checkout path.
+efficacy_cursor_slug() {
+  local p=${1:-}
+  printf '%s' "$p" | tr -d '.' | tr '/' '-' | sed 's/^-//'
+}
+
 efficacy_home() {
   printf '%s\n' "$(efficacy_work)/home/home"
 }

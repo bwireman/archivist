@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# Check that Cursor has loaded the fixture's archivist MCP server, and no other.
+# Check that the fixture workspace has loaded its archivist MCP server, and no other.
 # Run after moving the agent root into the fixture, before each archive arm
 # (seed, with, plan). Never control. Never in parallel with the launch.
-# Scans every ~/.cursor/projects/*/mcps directory: a Task launched from this
-# repo still loads user-archivist even when the fixture project looks clean.
+#
+# Only the fixture project's mcps/ directory matters: other checkouts'
+# project-*-archivist servers are not in this agent. A directory counts as
+# loaded when it has tools/search.json. STATUS.md with no tools is an error
+# stub, not a live server (the fixture often has a dead user-archivist).
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -12,6 +15,15 @@ source "$root/scripts/efficacy-paths.sh"
 project=$(efficacy_project)
 folder=$(basename "$project")
 fixture_re="^project-[0-9]+-${folder}-archivist$"
+slug=$(efficacy_cursor_slug "$project")
+mcps="$HOME/.cursor/projects/$slug/mcps"
+
+cwd=$(pwd -P)
+if [ "$cwd" != "$project" ]; then
+  echo "efficacy-mcp-ready.sh: cwd is $cwd, not the fixture $project." >&2
+  echo "  move_agent_to_root into the fixture first. Do not launch a Task from the Archivist repo." >&2
+  exit 1
+fi
 
 tries=${EFFICACY_MCP_READY_TRIES:-6}
 slee=${EFFICACY_MCP_READY_SLEEP:-5}
@@ -23,8 +35,7 @@ while [ "$i" -lt "$tries" ]; do
   ready=""
   others=""
   nfix=0
-  for mcps in "$HOME"/.cursor/projects/*/mcps; do
-    [ -d "$mcps" ] || continue
+  if [ -d "$mcps" ]; then
     for path in "$mcps"/*; do
       [ -e "$path" ] || continue
       name=$(basename "$path")
@@ -32,16 +43,15 @@ while [ "$i" -lt "$tries" ]; do
       *archivist) ;;
       *) continue ;;
       esac
+      [ -f "$path/tools/search.json" ] || continue
       if printf '%s\n' "$name" | grep -Eq "$fixture_re"; then
-        if [ -f "$path/tools/search.json" ]; then
-          nfix=$((nfix + 1))
-          ready=$name
-        fi
+        nfix=$((nfix + 1))
+        ready=$name
       else
-        others="$others $name ($mcps)"
+        others="$others $name"
       fi
     done
-  done
+  fi
   if [ "$nfix" -eq 1 ] && [ -z "$others" ]; then
     break
   fi
@@ -52,15 +62,14 @@ while [ "$i" -lt "$tries" ]; do
 done
 
 if [ -n "$others" ]; then
-  echo "efficacy-mcp-ready.sh: another archivist server is loaded:$others" >&2
-  echo "  It opens a different archive. Disable user-archivist in Cursor Settings > MCP (every workspace), then rerun." >&2
+  echo "efficacy-mcp-ready.sh: another archivist server is loaded in the fixture:$others" >&2
+  echo "  It opens a different archive. Disable user-archivist in Cursor Settings > MCP for this workspace, then rerun." >&2
   echo "  Archive arms need only the fixture server (project-N-${folder}-archivist)." >&2
   exit 1
 fi
 if [ -z "$ready" ]; then
-  echo "efficacy-mcp-ready.sh: fixture archivist MCP is not loaded (no unique project-N-${folder}-archivist with tools/search.json)." >&2
+  echo "efficacy-mcp-ready.sh: fixture archivist MCP is not loaded (no unique project-N-${folder}-archivist with tools/search.json in $mcps)." >&2
   echo "  With $project as the workspace root, enable that server in Cursor Settings > MCP." >&2
-  echo "  Do not launch a Task from the Archivist repo; move_agent_to_root into the fixture first." >&2
   exit 1
 fi
 echo "mcp ready: $ready"

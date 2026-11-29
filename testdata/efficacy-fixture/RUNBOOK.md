@@ -7,9 +7,9 @@ Arms are serial. One checkout: `$EFFICACY_WORK/project` (default `~/.cache/archi
 ## Before any arm
 
 1. `make efficacy-preflight RUN=evals/runs/<UTC>`
-2. Disable `user-archivist` in Cursor Settings > MCP for every workspace.
-3. `move_agent_to_root` into the fixture. Do not launch a Task from the Archivist repo.
-4. `scripts/efficacy-gate.sh launch <arm> [snapshot]` must exit 0. Do not launch when it fails.
+2. `move_agent_to_root` into the fixture. Do not launch a Task from the Archivist repo.
+3. If the fixture workspace has a live `user-archivist` (`tools/search.json`), disable it there. Other workspaces and `STATUS.md` error stubs do not count.
+4. `scripts/efficacy-gate.sh launch <arm> [snapshot]` must exit 0. Do not launch when it fails. Cwd must be the fixture.
 
 Wall stamps: `make efficacy-wall RUN=... NAME=<arm> EDGE=start|end` with an unsandboxed shell. Score fails without both files.
 

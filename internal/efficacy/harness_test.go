@@ -60,36 +60,92 @@ efficacy_snapshot_db "$2"
 	})
 }
 
-func TestMCPReadyRejectsUserArchivist(t *testing.T) {
-	root := repoRoot(t)
-	home := t.TempDir()
-	work := t.TempDir()
-	project := filepath.Join(work, "project")
-	if err := os.MkdirAll(project, 0o755); err != nil {
+func cursorSlug(project string) string {
+	return strings.TrimPrefix(strings.ReplaceAll(strings.ReplaceAll(project, ".", ""), "/", "-"), "-")
+}
+
+func writeSearchJSON(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	slug := strings.TrimPrefix(strings.ReplaceAll(strings.ReplaceAll(project, ".", ""), "/", "-"), "-")
-	mcps := filepath.Join(home, ".cursor", "projects", slug, "mcps", "project-0-project-archivist", "tools")
-	if err := os.MkdirAll(mcps, 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "search.json"), []byte(`{}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(mcps, "search.json"), []byte(`{}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	other := filepath.Join(home, ".cursor", "projects", "home-src-archivist", "mcps", "user-archivist")
-	if err := os.MkdirAll(other, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command("bash", filepath.Join(root, "scripts", "efficacy-mcp-ready.sh"))
+}
+
+func mcpReadyCmd(t *testing.T, home, work, dir string) *exec.Cmd {
+	t.Helper()
+	cmd := exec.Command("bash", filepath.Join(repoRoot(t), "scripts", "efficacy-mcp-ready.sh"))
+	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "HOME="+home, "EFFICACY_WORK="+work,
 		"EFFICACY_MCP_READY_TRIES=1", "EFFICACY_MCP_READY_SLEEP=0")
-	out, err := cmd.CombinedOutput()
-	if err == nil {
-		t.Fatalf("expected fail\n%s", out)
+	return cmd
+}
+
+func TestMCPReady(t *testing.T) {
+	rootHome := func(t *testing.T) (home, work, project, slug string) {
+		t.Helper()
+		home = t.TempDir()
+		work = t.TempDir()
+		project = filepath.Join(work, "project")
+		if err := os.MkdirAll(project, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return home, work, project, cursorSlug(project)
 	}
-	if !strings.Contains(string(out), "user-archivist") {
-		t.Fatalf("want user-archivist in error\n%s", out)
-	}
+
+	t.Run("rejects user-archivist in fixture", func(t *testing.T) {
+		home, work, project, slug := rootHome(t)
+		writeSearchJSON(t, filepath.Join(home, ".cursor", "projects", slug, "mcps", "project-0-project-archivist", "tools"))
+		writeSearchJSON(t, filepath.Join(home, ".cursor", "projects", slug, "mcps", "user-archivist", "tools"))
+		out, err := mcpReadyCmd(t, home, work, project).CombinedOutput()
+		if err == nil {
+			t.Fatalf("expected fail\n%s", out)
+		}
+		if !strings.Contains(string(out), "user-archivist") {
+			t.Fatalf("want user-archivist in error\n%s", out)
+		}
+	})
+	t.Run("ignores errored user-archivist without tools", func(t *testing.T) {
+		home, work, project, slug := rootHome(t)
+		writeSearchJSON(t, filepath.Join(home, ".cursor", "projects", slug, "mcps", "project-0-project-archivist", "tools"))
+		stub := filepath.Join(home, ".cursor", "projects", slug, "mcps", "user-archivist")
+		if err := os.MkdirAll(stub, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stub, "STATUS.md"), []byte("errored"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := mcpReadyCmd(t, home, work, project).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if !strings.Contains(string(out), "mcp ready:") {
+			t.Fatalf("got %s", out)
+		}
+	})
+	t.Run("ignores other checkout servers", func(t *testing.T) {
+		home, work, project, slug := rootHome(t)
+		writeSearchJSON(t, filepath.Join(home, ".cursor", "projects", slug, "mcps", "project-0-project-archivist", "tools"))
+		writeSearchJSON(t, filepath.Join(home, ".cursor", "projects", "home-src-scry", "mcps", "project-0-scry-archivist", "tools"))
+		writeSearchJSON(t, filepath.Join(home, ".cursor", "projects", "home-src-archivist", "mcps", "user-archivist", "tools"))
+		out, err := mcpReadyCmd(t, home, work, project).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+	})
+	t.Run("rejects cwd outside fixture", func(t *testing.T) {
+		home, work, project, slug := rootHome(t)
+		writeSearchJSON(t, filepath.Join(home, ".cursor", "projects", slug, "mcps", "project-0-project-archivist", "tools"))
+		out, err := mcpReadyCmd(t, home, work, t.TempDir()).CombinedOutput()
+		if err == nil {
+			t.Fatalf("expected fail\n%s", out)
+		}
+		if !strings.Contains(string(out), project) {
+			t.Fatalf("got %s", out)
+		}
+	})
 }
 
 func TestScoreRequiresWallStart(t *testing.T) {
