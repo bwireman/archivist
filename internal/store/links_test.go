@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bwireman/archivist/internal/config"
 	"github.com/bwireman/archivist/internal/record"
 	"github.com/bwireman/archivist/internal/store"
 
@@ -42,9 +41,9 @@ func TestLinkRoundTrip(t *testing.T) {
 
 	primary := t.TempDir()
 	peer := t.TempDir()
-	local := openLinkedCheckout(t, primary, "rec_local")
-	remote := openLinkedCheckout(t, peer, "rec_remote")
-	st := openLinkStore(t, primary)
+	st := openLinkStore(t)
+	local := openLinkedCheckout(t, st, "rec_local")
+	remote := openLinkedCheckout(t, st, "rec_remote")
 
 	recordEdge := store.Link{Kind: store.LinkRecord, FromID: local, ToRoot: peer, ToID: remote}
 	if err := st.InsertLink(primary, recordEdge); err != nil {
@@ -96,9 +95,9 @@ func TestLinkRoundTrip(t *testing.T) {
 	}
 }
 
-func openLinkStore(t *testing.T, dir string) *store.Store {
+func openLinkStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(config.LegacyIndexPath(dir))
+	st, err := store.Open(filepath.Join(t.TempDir(), "archive.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,9 +105,8 @@ func openLinkStore(t *testing.T, dir string) *store.Store {
 	return st
 }
 
-func openLinkedCheckout(t *testing.T, dir, id string) string {
+func openLinkedCheckout(t *testing.T, st *store.Store, id string) string {
 	t.Helper()
-	st := openLinkStore(t, dir)
 	rec := &record.Record{
 		ID: id, Type: record.TypeFeature, Scope: record.ScopeRepo,
 		Title: id, Slug: id, Status: record.StatusAccepted,

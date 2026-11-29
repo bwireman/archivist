@@ -69,8 +69,7 @@ func (s *Service) Remember(rec *record.Record, archiveRoot string) (string, erro
 }
 
 // contextStore is the one open database. Scope and archiveRoot choose the
-// checkout column, which Remember sets before this runs. A listed extra is
-// merged on that same connection.
+// checkout column, which Remember sets before this runs.
 func (s *Service) contextStore(scope record.Scope, archiveRoot string) (*store.Store, error) {
 	if s.DB == nil {
 		return nil, store.NeedsInit(config.HomeStorePath(), os.ErrNotExist)
@@ -82,11 +81,7 @@ func (s *Service) contextStore(scope record.Scope, archiveRoot string) (*store.S
 		return s.DB, nil
 	}
 	if strings.TrimSpace(archiveRoot) != "" {
-		root, err := s.matchExtra(archiveRoot)
-		if err != nil {
-			return nil, err
-		}
-		if err := s.DB.MergeCheckout(root); err != nil {
+		if _, err := s.matchExtra(archiveRoot); err != nil {
 			return nil, err
 		}
 	}
@@ -154,8 +149,7 @@ func (s *Service) Get(idOrSlug string) (*record.Record, error) {
 	return rec, err
 }
 
-// Lookup finds a record in the open database, then a checkout named by a
-// link. A link target is one hop.
+// Lookup finds a record in the open database.
 func (s *Service) Lookup(idOrSlug string) (*record.Record, Origin, error) {
 	rec, _, ok, err := s.findPrimary(idOrSlug)
 	if err != nil {
@@ -163,13 +157,6 @@ func (s *Service) Lookup(idOrSlug string) (*record.Record, Origin, error) {
 	}
 	if ok {
 		return rec, s.origin(rec), nil
-	}
-	got, err := s.recordFromLinks(idOrSlug)
-	if err != nil {
-		return nil, "", err
-	}
-	if got != nil {
-		return got, OriginOther, nil
 	}
 	return nil, "", fmt.Errorf("record not found: %s", idOrSlug)
 }
@@ -186,55 +173,6 @@ func (s *Service) origin(rec *record.Record) Origin {
 		return OriginRepo
 	}
 	return OriginOther
-}
-
-func (s *Service) recordFromLinks(idOrSlug string) (*record.Record, error) {
-	if s.DB == nil {
-		return nil, nil
-	}
-	edges, err := s.DB.ListLinks()
-	if err != nil {
-		return nil, err
-	}
-	seen := map[string]struct{}{}
-	for _, edge := range edges {
-		if edge.ToRoot == "" {
-			continue
-		}
-		if _, ok := seen[edge.ToRoot]; ok {
-			continue
-		}
-		seen[edge.ToRoot] = struct{}{}
-		path := config.LegacyIndexPath(edge.ToRoot)
-		info, err := os.Stat(path)
-		if err != nil || info.IsDir() {
-			continue
-		}
-		db, err := store.OpenReadOnly(path)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return nil, err
-		}
-		got, found, err := db.GetRecordByID(idOrSlug)
-		if err != nil {
-			_ = db.Close()
-			return nil, err
-		}
-		if !found {
-			got, found, err = db.GetRecordBySlug(idOrSlug)
-			if err != nil {
-				_ = db.Close()
-				return nil, err
-			}
-		}
-		_ = db.Close()
-		if found {
-			return got, nil
-		}
-	}
-	return nil, nil
 }
 
 func (s *Service) findPrimary(idOrSlug string) (*record.Record, *store.Store, bool, error) {

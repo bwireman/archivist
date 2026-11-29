@@ -156,10 +156,6 @@ func openStore(root string) (*store.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := st.MergeCheckout(root); err != nil {
-		_ = st.Close()
-		return nil, err
-	}
 	if err := registerCheckout(st, root); err != nil {
 		_ = st.Close()
 		return nil, err
@@ -186,10 +182,6 @@ func openExistingPath(path string) (*store.Store, error) {
 func openExistingStore(root string) (*store.Store, error) {
 	st, err := openExistingPath(config.StorePath(root))
 	if err != nil {
-		return nil, err
-	}
-	if err := st.MergeCheckout(root); err != nil {
-		_ = st.Close()
 		return nil, err
 	}
 	if err := registerCheckout(st, root); err != nil {
@@ -220,9 +212,6 @@ func openQueryStore(path string) (*store.Store, error) {
 // the file, schema, or orphan cleanup. search, map, status, cite, check,
 // trace, and mcp use this.
 func openReadOnlyArchive(root string) (*store.Store, error) {
-	if msg := store.WarnUnmerged(root); msg != "" {
-		fmt.Fprintln(os.Stderr, msg)
-	}
 	path := config.StorePath(root)
 	if path == "" {
 		return nil, errors.New("cannot resolve home archive path (set $HOME)")

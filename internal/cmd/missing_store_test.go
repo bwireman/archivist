@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -42,7 +43,7 @@ func TestMissingCheckoutLeavesHomeUntouched(t *testing.T) {
 		cmd.SetArgs(args)
 		_ = cmd.Execute()
 	}
-	if _, err := os.Stat(config.LegacyIndexPath(root)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, ".archivist", "index.db")); !os.IsNotExist(err) {
 		t.Fatal("command created a per-checkout index.db")
 	}
 }

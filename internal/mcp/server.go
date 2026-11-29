@@ -618,9 +618,6 @@ func (s *Server) toolIndex(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 		return mcp.NewToolResultError(store.NeedsInit(repoPath, err).Error()), nil
 	}
 	defer repo.Close()
-	if err := repo.MergeCheckout(checkout); err != nil {
-		return mcp.NewToolResultError(err.Error()), nil
-	}
 	progress, err := (&index.Indexer{
 		RepoRoot: checkout,
 		Checkout: checkout,

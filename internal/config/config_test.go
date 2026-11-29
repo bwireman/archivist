@@ -295,9 +295,6 @@ func TestStorePaths(t *testing.T) {
 	if got != want {
 		t.Fatalf("store: %q want %q", got, want)
 	}
-	if legacy := config.LegacyIndexPath(dir); legacy != filepath.Join(dir, ".archivist", "index.db") {
-		t.Fatalf("legacy: %q", legacy)
-	}
 	if got := config.CommandsLogPath(dir); got != filepath.Join(config.CheckoutDir(dir), "commands.log") {
 		t.Fatalf("commands log: %q", got)
 	}

@@ -68,12 +68,6 @@ func Follow(ctx context.Context, e *Engine, embedder embed.Embedder, opts Option
 	if err != nil {
 		return nil, err
 	}
-	opened := map[string]*store.Store{}
-	defer func() {
-		for _, db := range opened {
-			_ = db.Close()
-		}
-	}()
 	repoSearch := map[string]SearchLink{}
 	budget := &sourceBudget{}
 	out := []SearchLink{}
@@ -86,7 +80,7 @@ func Follow(ctx context.Context, e *Engine, embedder embed.Embedder, opts Option
 		}
 		switch edge.Kind {
 		case store.LinkPin:
-			link, err := withSearchSource(searchRecordLink(edge, opts.Query, opened), budget)
+			link, err := withSearchSource(searchRecordLink(edge, opts.Query, e.Repo), budget)
 			if err != nil {
 				return nil, err
 			}
@@ -95,7 +89,7 @@ func Follow(ctx context.Context, e *Engine, embedder embed.Embedder, opts Option
 			if _, ok := repoHits[edge.FromID]; !ok {
 				continue
 			}
-			link, err := withSearchSource(searchRecordLink(edge, opts.Query, opened), budget)
+			link, err := withSearchSource(searchRecordLink(edge, opts.Query, e.Repo), budget)
 			if err != nil {
 				return nil, err
 			}
@@ -104,7 +98,7 @@ func Follow(ctx context.Context, e *Engine, embedder embed.Embedder, opts Option
 			if _, ok := repoHits[edge.FromID]; !ok {
 				continue
 			}
-			link, err := withSearchSource(searchRepoLink(ctx, e, embedder, opts, edge, opened, repoSearch), budget)
+			link, err := withSearchSource(searchRepoLink(ctx, e, embedder, opts, edge, repoSearch), budget)
 			if err != nil {
 				return nil, err
 			}
@@ -133,12 +127,6 @@ func LinksForRecord(repo *store.Store, rec *record.Record) ([]GetLink, error) {
 	if err != nil {
 		return nil, err
 	}
-	opened := map[string]*store.Store{}
-	defer func() {
-		for _, db := range opened {
-			_ = db.Close()
-		}
-	}()
 	budget := &sourceBudget{}
 	out := []GetLink{}
 	for _, edge := range edges {
@@ -149,7 +137,7 @@ func LinksForRecord(repo *store.Store, rec *record.Record) ([]GetLink, error) {
 		case store.LinkRepo:
 			out = append(out, GetLink{Kind: edge.Kind, FromID: edge.FromID, Archive: edge.ToRoot})
 		case store.LinkRecord:
-			link, err := withGetSource(getRecordLink(edge, opened), budget)
+			link, err := withGetSource(getRecordLink(edge, repo), budget)
 			if err != nil {
 				return nil, err
 			}
@@ -178,9 +166,9 @@ func repoHitIDs(repo *store.Store, results []Result) (map[string]struct{}, error
 	return out, nil
 }
 
-func searchRecordLink(edge store.Link, query string, opened map[string]*store.Store) SearchLink {
+func searchRecordLink(edge store.Link, query string, db *store.Store) SearchLink {
 	link := SearchLink{Kind: edge.Kind, FromID: edge.FromID, Archive: edge.ToRoot}
-	rec, err := recordIn(edge.ToRoot, edge.ToID, opened)
+	rec, err := recordIn(db, edge.ToID)
 	if err != nil {
 		link.Missing = err.Error()
 		return link
@@ -190,20 +178,19 @@ func searchRecordLink(edge store.Link, query string, opened map[string]*store.St
 	return link
 }
 
-func searchRepoLink(ctx context.Context, parent *Engine, embedder embed.Embedder, opts Options, edge store.Link, opened map[string]*store.Store, cache map[string]SearchLink) SearchLink {
+func searchRepoLink(ctx context.Context, parent *Engine, embedder embed.Embedder, opts Options, edge store.Link, cache map[string]SearchLink) SearchLink {
 	if prev, ok := cache[edge.ToRoot]; ok {
 		prev.FromID = edge.FromID
 		cache[edge.ToRoot] = prev
 		return prev
 	}
 	link := SearchLink{Kind: edge.Kind, FromID: edge.FromID, Archive: edge.ToRoot}
-	db, err := openLinked(edge.ToRoot, opened)
-	if err != nil {
-		link.Missing = err.Error()
+	if parent == nil || parent.Repo == nil {
+		link.Missing = "record links: archive is not open"
 		cache[edge.ToRoot] = link
 		return link
 	}
-	hits, err := RepoEngine(parent, db).Search(ctx, embedder, opts)
+	hits, err := RepoEngine(parent, parent.Repo).Search(ctx, embedder, opts)
 	if err != nil {
 		link.Missing = err.Error()
 		cache[edge.ToRoot] = link
@@ -215,16 +202,14 @@ func searchRepoLink(ctx context.Context, parent *Engine, embedder embed.Embedder
 		cache[edge.ToRoot] = link
 		return link
 	}
-	// A legacy checkout file is that checkout. The home database holds every
-	// checkout, so a repo edge keeps only that checkout's rows. An empty
-	// checkout is global or dev, not the linked repo.
-	home := !legacyCheckoutDB(edge.ToRoot)
+	// The home database holds every checkout. A repo edge keeps only the
+	// target checkout. An empty checkout is global or dev.
 	kept := hits[:0]
 	for _, hit := range hits {
 		if hit.Record == nil {
 			continue
 		}
-		if home && (hit.Record.Checkout == "" || !config.SameCheckout(hit.Record.Checkout, target)) {
+		if hit.Record.Checkout == "" || !config.SameCheckout(hit.Record.Checkout, target) {
 			continue
 		}
 		kept = append(kept, hit)
@@ -234,9 +219,9 @@ func searchRepoLink(ctx context.Context, parent *Engine, embedder embed.Embedder
 	return link
 }
 
-func getRecordLink(edge store.Link, opened map[string]*store.Store) GetLink {
+func getRecordLink(edge store.Link, db *store.Store) GetLink {
 	link := GetLink{Kind: edge.Kind, FromID: edge.FromID, Archive: edge.ToRoot}
-	rec, err := recordIn(edge.ToRoot, edge.ToID, opened)
+	rec, err := recordIn(db, edge.ToID)
 	if err != nil {
 		link.Missing = err.Error()
 		return link
@@ -246,10 +231,9 @@ func getRecordLink(edge store.Link, opened map[string]*store.Store) GetLink {
 	return link
 }
 
-func recordIn(root, id string, opened map[string]*store.Store) (*record.Record, error) {
-	db, err := openLinked(root, opened)
-	if err != nil {
-		return nil, err
+func recordIn(db *store.Store, id string) (*record.Record, error) {
+	if db == nil {
+		return nil, fmt.Errorf("record links: record %s not found", id)
 	}
 	rec, ok, err := db.GetRecordByID(id)
 	if err != nil {
@@ -336,25 +320,4 @@ func takeSource(root string, patterns []string, budget *sourceBudget) ([]SourceF
 		return nil, false, nil
 	}
 	return readSource(root, patterns, budget)
-}
-
-func legacyCheckoutDB(root string) bool {
-	info, err := os.Stat(config.LegacyIndexPath(root))
-	return err == nil && !info.IsDir()
-}
-
-func openLinked(root string, opened map[string]*store.Store) (*store.Store, error) {
-	if db, ok := opened[root]; ok {
-		return db, nil
-	}
-	path := config.LegacyIndexPath(root)
-	if !legacyCheckoutDB(root) {
-		path = config.StorePath(root)
-	}
-	db, err := store.OpenReadOnly(path)
-	if err != nil {
-		return nil, err
-	}
-	opened[root] = db
-	return db, nil
 }

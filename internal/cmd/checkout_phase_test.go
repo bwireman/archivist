@@ -25,7 +25,7 @@ func TestTwoCheckoutsShareTheHomeDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, root := range []string{a, b} {
-		if _, err := os.Stat(config.LegacyIndexPath(root)); !os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(root, ".archivist", "index.db")); !os.IsNotExist(err) {
 			t.Fatalf("index.db for %s: %v", root, err)
 		}
 		if _, err := os.Stat(filepath.Join(root, ".archivist.json")); !os.IsNotExist(err) {

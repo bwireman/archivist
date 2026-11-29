@@ -4,11 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
-
-	"github.com/bwireman/archivist/internal/config"
 )
 
 // ensureCheckoutSchema rebuilds a database that has no records.checkout column.
@@ -173,150 +169,6 @@ func swapCheckoutSchema(tx *sql.Tx) error {
 	return rebuildFTSTx(tx)
 }
 
-// MergeCheckout copies legacyRoot/.archivist/index.db into this database.
-// A duplicate record id aborts and leaves the old files in place.
-func (s *Store) MergeCheckout(legacyRoot string) error {
-	if s == nil || s.db == nil || s.readOnly {
-		return nil
-	}
-	legacy := config.LegacyIndexPath(legacyRoot)
-	info, err := os.Stat(legacy)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	if info.IsDir() {
-		return fmt.Errorf("merge checkout: %s is a directory", legacy)
-	}
-	ctx := context.Background()
-	conn, err := s.db.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, `ATTACH DATABASE ? AS legacy`, legacy); err != nil {
-		return err
-	}
-	detach := func() { _, _ = conn.ExecContext(ctx, `DETACH DATABASE legacy`) }
-	if _, err := conn.ExecContext(ctx, `PRAGMA legacy.wal_checkpoint(TRUNCATE)`); err != nil {
-		detach()
-		return err
-	}
-	tx, err := conn.BeginTx(ctx, nil)
-	if err != nil {
-		detach()
-		return err
-	}
-	if err := copyLegacy(tx, legacyRoot); err != nil {
-		_ = tx.Rollback()
-		detach()
-		return err
-	}
-	if err := rebuildFTSTx(tx); err != nil {
-		_ = tx.Rollback()
-		detach()
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		detach()
-		return err
-	}
-	detach()
-	for _, name := range []string{legacy, legacy + "-wal", legacy + "-shm"} {
-		if err := os.Remove(name); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-	}
-	return nil
-}
-
-func copyLegacy(tx *sql.Tx, checkout string) error {
-	if _, err := tx.Exec(`
-INSERT INTO records (
-	id, checkout, slug, type, scope, title, status, severity, body, source_path,
-	tags, applies_to, supersedes, superseded_by, provenance_commit, content_hash,
-	created_at, updated_at)
-SELECT id, ?, slug, type, scope, title, status, severity, body, source_path,
-	tags, applies_to, supersedes, superseded_by, provenance_commit, content_hash,
-	created_at, updated_at
-FROM legacy.records
-`, checkout); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`INSERT INTO record_vectors SELECT * FROM legacy.record_vectors`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`INSERT INTO embed_queue SELECT * FROM legacy.embed_queue`); err != nil {
-		return err
-	}
-	if ok, err := legacyTable(tx, "embed_giveup"); err != nil {
-		return err
-	} else if ok {
-		if _, err := tx.Exec(`INSERT INTO embed_giveup SELECT * FROM legacy.embed_giveup`); err != nil {
-			return err
-		}
-	}
-	if _, err := tx.Exec(`
-INSERT INTO files (checkout, path, content_hash, package_name, indexed_at)
-SELECT ?, path, content_hash, package_name, indexed_at FROM legacy.files
-`, checkout); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`
-INSERT INTO symbols (checkout, file_path, name, kind, line, doc_line, exported)
-SELECT ?, file_path, name, kind, line, doc_line, exported FROM legacy.symbols
-`, checkout); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`
-INSERT INTO symbol_edges (checkout, from_file, to_path, edge_type)
-SELECT ?, from_file, to_path, edge_type FROM legacy.symbol_edges
-`, checkout); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`
-INSERT INTO commits (checkout, hash, subject, body, author, authored_at, indexed_at)
-SELECT ?, hash, subject, body, author, authored_at, indexed_at FROM legacy.commits
-`, checkout); err != nil {
-		return err
-	}
-	if ok, err := legacyTable(tx, "record_links"); err != nil {
-		return err
-	} else if ok {
-		if _, err := tx.Exec(`
-INSERT INTO record_links (kind, from_checkout, from_id, to_root, to_id)
-SELECT kind, ?, from_id, to_root, to_id FROM legacy.record_links
-`, checkout); err != nil {
-			return err
-		}
-	}
-	for _, key := range []string{MetaLastIndexedAt, MetaCodemapVersion} {
-		var value string
-		err := tx.QueryRow(`SELECT value FROM legacy.meta WHERE key = ?`, key).Scan(&value)
-		if err == sql.ErrNoRows {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`
-INSERT INTO checkout_meta (checkout, key, value) VALUES (?, ?, ?)
-ON CONFLICT(checkout, key) DO UPDATE SET value = excluded.value
-`, checkout, key, value); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func legacyTable(tx *sql.Tx, name string) (bool, error) {
-	var n int
-	err := tx.QueryRow(`SELECT COUNT(*) FROM legacy.sqlite_master WHERE type = 'table' AND name = ?`, name).Scan(&n)
-	return n > 0, err
-}
-
 func rebuildFTSTx(tx *sql.Tx) error {
 	if _, err := tx.Exec(`DELETE FROM meta WHERE key = ?`, MetaFTSTokenizer); err != nil {
 		return err
@@ -391,14 +243,4 @@ func (s *Store) GetCheckoutMeta(checkout, key string) (string, bool, error) {
 		return "", false, err
 	}
 	return value, true, nil
-}
-
-// WarnUnmerged reports a leftover checkout database. Read-only opens call it.
-func WarnUnmerged(root string) string {
-	legacy := config.LegacyIndexPath(root)
-	info, err := os.Stat(legacy)
-	if err != nil || info.IsDir() {
-		return ""
-	}
-	return fmt.Sprintf("checkout database not merged; run archivist init\n(%s)", filepath.Base(legacy))
 }

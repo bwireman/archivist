@@ -187,20 +187,12 @@ PY
 
 restore_snapshot() {
   replay
-  if [ -f "$snap/archive.db" ]; then
-    kind=archive
-  elif [ -f "$snap/index.db" ]; then
-    kind=index
-  else
-    echo "efficacy-fixture.sh: snapshot has no archive.db or index.db" >&2
+  if [ ! -f "$snap/archive.db" ]; then
+    echo "efficacy-fixture.sh: snapshot has no archive.db" >&2
     exit 1
   fi
   saved=$(mktemp)
-  if [ "$kind" = archive ]; then
-    cp -a "$snap/archive.db" "$saved"
-  else
-    cp -a "$snap/index.db" "$saved"
-  fi
+  cp -a "$snap/archive.db" "$saved"
   if [ -f "$snap/.archivist.json" ]; then
     cp -a "$snap/.archivist.json" "$dest/.archivist.json"
   fi
@@ -212,14 +204,9 @@ restore_snapshot() {
   mkdir -p "$(dirname "$archive_db")"
   rm -f "$archive_db" "$archive_db-wal" "$archive_db-shm"
   rm -f "$(efficacy_commands_log)"
-  if [ "$kind" = archive ]; then
-    cp -a "$saved" "$archive_db"
-  else
-    mkdir -p "$dest/.archivist"
-    cp -a "$saved" "$dest/.archivist/index.db"
-  fi
+  cp -a "$saved" "$archive_db"
   rm -f "$saved"
-  if [ ! -f "$(efficacy_home)/.archivist/config.json" ] || [ -f "$dest/.archivist/index.db" ]; then
+  if [ ! -f "$(efficacy_home)/.archivist/config.json" ]; then
     "$dest/bin/archivist" --path "$dest" init >/dev/null
   fi
   set_embed

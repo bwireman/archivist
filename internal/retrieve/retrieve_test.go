@@ -642,14 +642,13 @@ func TestLinkSourceSkipsIgnored(t *testing.T) {
 	if err := os.Symlink(filepath.Join(outside, "secret.go"), filepath.Join(peer, "escape.go")); err != nil {
 		t.Fatal(err)
 	}
-	repo := openSourceDB(t, primary)
-	peerDB := openSourceDB(t, peer)
+	repo := openSourceDB(t)
 	mustSeed(t, repo, &record.Record{
 		ID: "rec_local", Type: record.TypeFeature, Scope: record.ScopeRepo,
 		Title: "local", Slug: "local", Status: record.StatusAccepted,
 		Body: "local", SourcePath: "docs/local.md",
 	})
-	mustSeed(t, peerDB, &record.Record{
+	mustSeed(t, repo, &record.Record{
 		ID: "rec_remote", Type: record.TypeFeature, Scope: record.ScopeRepo,
 		Title: "remote", Slug: "remote", Status: record.StatusAccepted,
 		Body: "remote", SourcePath: "docs/remote.md",
@@ -679,9 +678,8 @@ func TestLinkSourceCap(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	repo := openSourceDB(t, primary)
-	peerDB := openSourceDB(t, peer)
-	mustSeed(t, peerDB, &record.Record{
+	repo := openSourceDB(t)
+	mustSeed(t, repo, &record.Record{
 		ID: "rec_remote", Type: record.TypeFeature, Scope: record.ScopeRepo,
 		Title: "remote", Slug: "remote", Status: record.StatusAccepted,
 		Body: "remote", SourcePath: "docs/remote.md",
@@ -710,14 +708,13 @@ func TestGetRecordLinkSource(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(peer, "keep.go"), []byte("package keep\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	repo := openSourceDB(t, primary)
-	peerDB := openSourceDB(t, peer)
+	repo := openSourceDB(t)
 	mustSeed(t, repo, &record.Record{
 		ID: "rec_local", Type: record.TypeFeature, Scope: record.ScopeRepo,
 		Title: "local", Slug: "local", Status: record.StatusAccepted,
 		Body: "local", SourcePath: "docs/local.md",
 	})
-	mustSeed(t, peerDB, &record.Record{
+	mustSeed(t, repo, &record.Record{
 		ID: "rec_remote", Type: record.TypeFeature, Scope: record.ScopeRepo,
 		Title: "remote", Slug: "remote", Status: record.StatusAccepted,
 		Body: "remote", SourcePath: "docs/remote.md",
@@ -892,9 +889,9 @@ func TestSearchCodeMatchesCheckoutAlias(t *testing.T) {
 	}
 }
 
-func openSourceDB(t *testing.T, dir string) *store.Store {
+func openSourceDB(t *testing.T) *store.Store {
 	t.Helper()
-	db, err := store.Open(config.LegacyIndexPath(dir))
+	db, err := store.Open(filepath.Join(t.TempDir(), "archive.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

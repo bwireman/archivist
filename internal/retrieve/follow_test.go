@@ -2,6 +2,7 @@ package retrieve_test
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,31 +11,51 @@ import (
 	"github.com/bwireman/archivist/internal/record"
 	"github.com/bwireman/archivist/internal/retrieve"
 	"github.com/bwireman/archivist/internal/store"
+
+	_ "modernc.org/sqlite"
 )
 
 func TestFollowLinks(t *testing.T) {
-	// repo-engine-no-extras
 	primary := t.TempDir()
 	peer := t.TempDir()
 	gone := t.TempDir()
-	repo := openFollowDB(t, primary)
-	peerDB := openFollowDB(t, peer)
-	goneDB := openFollowDB(t, gone)
-	seedFollow(t, repo, "rec_local", "local topic")
-	seedFollow(t, peerDB, "rec_remote", "remote topic")
-	seedFollow(t, goneDB, "rec_gone", "gone topic")
-	if err := goneDB.Close(); err != nil {
+	peerCanon, err := config.Canonical(peer)
+	if err != nil {
 		t.Fatal(err)
 	}
+	path := filepath.Join(t.TempDir(), "archive.db")
+	repo, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedFollow(t, repo, "rec_local", "local topic", primary)
+	seedFollow(t, repo, "rec_remote", "remote topic", peerCanon)
+	seedFollow(t, repo, "rec_gone", "gone topic", gone)
 	if err := repo.InsertLink(primary, store.Link{Kind: store.LinkPin, ToRoot: peer, ToID: "rec_remote"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.InsertLink(primary, store.Link{Kind: store.LinkPin, ToRoot: gone, ToID: "rec_gone"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(config.LegacyIndexPath(gone)); err != nil {
+	if err := repo.Close(); err != nil {
 		t.Fatal(err)
 	}
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`DELETE FROM records WHERE id = ?`, "rec_gone"); err != nil {
+		_ = raw.Close()
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	repo, err = store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = repo.Close() })
 	if err := repo.InsertLink(primary, store.Link{Kind: store.LinkRecord, FromID: "rec_local", ToRoot: peer, ToID: "rec_remote"}); err != nil {
 		t.Fatal(err)
 	}
@@ -138,10 +159,13 @@ func TestFollowUsesCheckoutAlias(t *testing.T) {
 		t.Fatal(err)
 	}
 	peer := t.TempDir()
-	repo := openFollowDB(t, real)
-	peerDB := openFollowDB(t, peer)
-	seedFollow(t, repo, "rec_local", "local topic")
-	seedFollow(t, peerDB, "rec_remote", "remote topic")
+	repo := openFollowDB(t)
+	seedFollow(t, repo, "rec_local", "local topic", real)
+	peerCanon, err := config.Canonical(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedFollow(t, repo, "rec_remote", "remote topic", peerCanon)
 	if err := repo.InsertLink(real, store.Link{Kind: store.LinkPin, ToRoot: peer, ToID: "rec_remote"}); err != nil {
 		t.Fatal(err)
 	}
@@ -154,9 +178,9 @@ func TestFollowUsesCheckoutAlias(t *testing.T) {
 	}
 }
 
-func openFollowDB(t *testing.T, dir string) *store.Store {
+func openFollowDB(t *testing.T) *store.Store {
 	t.Helper()
-	db, err := store.Open(config.LegacyIndexPath(dir))
+	db, err := store.Open(filepath.Join(t.TempDir(), "archive.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,12 +188,13 @@ func openFollowDB(t *testing.T, dir string) *store.Store {
 	return db
 }
 
-func seedFollow(t *testing.T, db *store.Store, id, title string) {
+func seedFollow(t *testing.T, db *store.Store, id, title, checkout string) {
 	t.Helper()
 	if err := db.UpsertRecord(&record.Record{
 		ID: id, Type: record.TypeFeature, Scope: record.ScopeRepo,
 		Title: title, Slug: id, Status: record.StatusAccepted,
 		Body: title, SourcePath: filepath.Join("docs", id+".md"),
+		Checkout: checkout,
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -14,7 +14,6 @@ const (
 	DefaultConfigName         = ".archivist.json"
 	DisabledMarker            = ".archivist-disabled"
 	DefaultDataDir            = ".archivist"
-	DefaultIndexDB            = "index.db"
 	DefaultCommandsLog        = "commands.log"
 	DefaultEmbedModel         = "qwen3-embedding:0.6b"
 	DefaultEmbedTimeout       = 5 * time.Minute
@@ -483,11 +482,6 @@ func DisabledBy(path string) string {
 // repoRoot is unused; checkout identity is a column in that file.
 func StorePath(repoRoot string) string {
 	return HomeStorePath()
-}
-
-// LegacyIndexPath is a checkout's old database, merged by store.MergeCheckout.
-func LegacyIndexPath(repoRoot string) string {
-	return filepath.Join(repoRoot, DefaultDataDir, DefaultIndexDB)
 }
 
 // ResolveCheckout cleans a checkout path: trim, expand ~/, and resolve a
