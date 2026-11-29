@@ -11,10 +11,9 @@ efficacy_project() {
   realpath "$(efficacy_work)/project"
 }
 
-# Cursor ~/.cursor/projects/<slug> for an absolute checkout path.
-efficacy_cursor_slug() {
-  local p=${1:-}
-  printf '%s' "$p" | tr -d '.' | tr '/' '-' | sed 's/^-//'
+# Cursor agent project dir slug: non-alphanumerics become one dash.
+efficacy_agent_slug() {
+  python3 -c 'import re,sys; print(re.sub(r"[^A-Za-z0-9]+","-",sys.argv[1]).strip("-"))' "$1"
 }
 
 efficacy_home() {

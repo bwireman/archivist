@@ -120,16 +120,7 @@ write_shim() {
   sed -e "s|__HOME__|$home_dir/home|" -e "s|__BIN__|$home_dir/archivist|" \
     "$src/scripts/archivist-home" >"$dest/bin/archivist"
   chmod +x "$dest/bin/archivist"
-  cat >"$dest/.cursor/mcp.json" <<EOF
-{
-  "mcpServers": {
-    "archivist": {
-      "command": "$dest/bin/archivist",
-      "args": ["--path", "$dest", "mcp"]
-    }
-  }
-}
-EOF
+  rm -f "$dest/.cursor/mcp.json"
 }
 
 install_shim() {
@@ -163,7 +154,7 @@ PY
 
 # Feature and plan arms inherit log_commands through the shim's global config.
 set_embed() {
-  # init writes ~/.archivist/config.json. commands.log is how a run proves MCP.
+  # init writes ~/.archivist/config.json. commands.log is how a run proves CLI.
   python3 - "$src/run.json" "$(efficacy_home)/.archivist/config.json" <<'PY'
 import json, os, sys
 run = json.load(open(sys.argv[1]))

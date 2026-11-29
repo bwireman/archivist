@@ -5,8 +5,8 @@
 #   transport, searches, queries, golden_surfaced, gets, golden_read,
 #   cites, cites_invalid, golden_cited.
 # Golden records come from <db-file>: accepted rules or decisions holding
-# notebook-transfer, and the COPY-THEN-DELETE pitfall. CLI search results are
-# not logged, so golden_surfaced counts MCP searches only (n/a when none).
+# notebook-transfer, and the COPY-THEN-DELETE pitfall. golden_surfaced counts
+# search results logged for source cli or mcp (n/a when a search logged none).
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -83,7 +83,7 @@ for k in order:
         ids = None
         if isinstance(res, dict) and res.get("truncated"):
             truncated = True
-        if i.get("source") == "mcp" and res is not None:
+        if i.get("source") in ("mcp", "cli") and res is not None:
             hits = res.get("results") if isinstance(res, dict) else res
             if isinstance(hits, list):
                 ids = [hit_id(h) for h in hits]
@@ -101,13 +101,13 @@ print("transport:", ",".join(sorted(t for t in transports if t in ("mcp", "cli")
 print("searches:", len(searches))
 for q, _ in searches:
     print("  query:", q)
-mcp = [ids for _, ids in searches if ids is not None]
+surfaced = [ids for _, ids in searches if ids is not None]
 if truncated:
     print("golden_surfaced: harness")
     raise SystemExit(1)
-if mcp:
-    print("golden_surfaced:", "yes" if any(golden & set(ids) for ids in mcp) else "no")
-    ranks = [next((n + 1 for n, r in enumerate(ids) if r in golden), None) for ids in mcp]
+if surfaced:
+    print("golden_surfaced:", "yes" if any(golden & set(ids) for ids in surfaced) else "no")
+    ranks = [next((n + 1 for n, r in enumerate(ids) if r in golden), None) for ids in surfaced]
     print("golden_rank:", ",".join(str(r) if r else "-" for r in ranks))
 else:
     print("golden_surfaced: n/a")

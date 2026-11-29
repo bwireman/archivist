@@ -133,7 +133,12 @@ for line in open(sys.argv[1]):
         src.add(json.loads(line).get("source", ""))
     except ValueError:
         pass
-print("mcp:", "used" if "mcp" in src else ("cli" if src else "none"))
+parts = []
+if "mcp" in src:
+    parts.append("mcp")
+if "cli" in src:
+    parts.append("cli")
+print("mcp:", "+".join(parts) if parts else "none")
 PY
 )
 else
@@ -244,8 +249,8 @@ fi
 
 case "$arm" in
 seed | with | plan)
-  if [ "$mcp_line" != "mcp: used" ]; then
-    echo "harness: $arm requires the fixture MCP (commands.log source mcp); got ${mcp_line#mcp: }"
+  if [ "$mcp_line" != "mcp: cli" ]; then
+    echo "harness: $arm requires fixture CLI (commands.log source cli, and not mcp); got ${mcp_line#mcp: }"
     exit 1
   fi
   ;;

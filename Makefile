@@ -7,7 +7,7 @@ DATE     ?=
 LDFLAGS  := $(strip $(if $(VERSION),-X github.com/bwireman/archivist/internal/version.Version=$(VERSION)) $(if $(COMMIT),-X github.com/bwireman/archivist/internal/version.Commit=$(COMMIT)) $(if $(DATE),-X github.com/bwireman/archivist/internal/version.Date=$(DATE)))
 LDFLAGS  := $(if $(LDFLAGS),-ldflags "$(LDFLAGS)")
 
-.PHONY: all build test vet fmt tidy check install run import index embed export refresh-archive cli-fixture clean help critic-eval efficacy-fixture efficacy-hidden efficacy-preflight efficacy-score efficacy-wall efficacy-summary efficacy-review-prompt efficacy-snapshot efficacy-gate
+.PHONY: all build test vet fmt tidy check install run import index embed export refresh-archive cli-fixture clean help critic-eval efficacy-fixture efficacy-hidden efficacy-preflight efficacy-score efficacy-wall efficacy-summary efficacy-review-prompt efficacy-snapshot efficacy-gate efficacy-run
 
 all: build
 
@@ -66,8 +66,11 @@ efficacy-score: ## Score ARM of RUN in the fixture (DB, AGENT="id id")
 efficacy-snapshot: ## Pack RUN/snapshot from the fixture archive
 	./scripts/efficacy-snapshot.sh $(RUN)
 
-efficacy-gate: ## Refuse a launch: CMD=mcp-ready|snapshot|walls|launch
+efficacy-gate: ## Refuse a launch: CMD=cli-ready|snapshot|walls|launch
 	./scripts/efficacy-gate.sh $(CMD) $(GATEARGS)
+
+efficacy-run: ## Run arms with agent and the CLI: RUN=evals/runs/<UTC> ARMS="seed with plan control"
+	./scripts/efficacy-run.sh $(RUN) $(ARMS)
 
 critic-eval: ## Measure critic accuracy; writes internal/critic/report.md (rebuild to embed)
 	go run ./internal/critic/cmd/eval -report internal/critic/report.md

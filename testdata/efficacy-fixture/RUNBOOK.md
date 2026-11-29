@@ -1,23 +1,29 @@
 # Efficacy eval runbook
 
-Tracked procedure. The missing `.archivist/plans/efficacy-crud-fixture.md` does not apply. Agent launches stay manual IDE Tasks. This file is the gate list.
+Tracked procedure. The missing `.archivist/plans/efficacy-crud-fixture.md` does not apply. Arms run from `scripts/efficacy-run.sh` through the `agent` CLI. This file is the gate list.
 
 Arms are serial. One checkout: `$EFFICACY_WORK/project` (default `~/.cache/archivist-efficacy/project`).
 
+## One command
+
+`make efficacy-run RUN=evals/runs/<UTC>`
+
+That preflights, then runs seed, with, plan, and control. `ARMS="seed with"` runs a prefix. `EFFICACY_MODEL` is passed to `agent --model` when set. The script needs `agent` on `PATH` and a Cursor login. It passes `--sandbox disabled` so `./bin/archivist` can write fixture HOME.
+
 ## Before any arm
 
-1. `make efficacy-preflight RUN=evals/runs/<UTC>`
-2. `move_agent_to_root` into the fixture. Do not launch a Task from the Archivist repo.
-3. If the fixture workspace has a live `user-archivist` (`tools/search.json`), disable it there. Other workspaces and `STATUS.md` error stubs do not count.
-4. `scripts/efficacy-gate.sh launch <arm> [snapshot]` must exit 0. Do not launch when it fails. Cwd must be the fixture.
+1. `make efficacy-preflight RUN=evals/runs/<UTC>` (the run script does this when the directory is empty)
+2. `scripts/efficacy-gate.sh launch <arm> [snapshot]` must exit 0. Cwd for that check is anywhere; the check uses the fixture path.
 
-Wall stamps: `make efficacy-wall RUN=... NAME=<arm> EDGE=start|end` with an unsandboxed shell. Score fails without both files.
+The gate disables nothing itself. `efficacy-run.sh` writes the fixture project's `mcp-disabled.json` for every server in `~/.cursor/mcp.json`, then runs the gate. `efficacy-cli-ready.sh` fails if any of those servers is missing from that file, or if the fixture has `.cursor/mcp.json`.
+
+Wall stamps: the run script calls `efficacy-wall.sh`. Score fails without both files.
 
 ## Seed
 
 1. `./scripts/efficacy-fixture.sh --prepare with`
 2. `scripts/efficacy-gate.sh launch seed`
-3. Wall start, Task with `prompts/seed.md`, wall end.
+3. Wall start, `agent` with `prompts/cli.md` plus `prompts/seed.md`, wall end.
 4. `./scripts/efficacy-score.sh <run> seed seed.db --agent <id>`
 5. `./scripts/efficacy-snapshot.sh <run>` writes `<run>/snapshot/archive.db`
 
@@ -25,14 +31,15 @@ Wall stamps: `make efficacy-wall RUN=... NAME=<arm> EDGE=start|end` with an unsa
 
 1. `--prepare feature <run>/snapshot` or `--prepare plan <run>/snapshot` or `--prepare control`
 2. `scripts/efficacy-gate.sh launch with|plan|control <run>/snapshot` (snapshot only for feature/plan)
-3. Wall, Task (`prompts/feature.md` or `feature-plan.md`), wall end. Plan: `accept`, then `continue` until no pending phase (at most 4).
+3. Wall, `agent`, wall end. With and plan get `prompts/cli.md` before the task prompt. Control gets `prompts/feature.md` only. Plan: `accept`, then `continue` until no phase line is `Status: pending` (at most 4).
 4. `./scripts/efficacy-score.sh <run> <arm> <arm>.db --agent <id>...`
 
-Seed, with, and plan fail unless `commands.log` has `source` `mcp`. `cli` is not a pass.
+Seed, with, and plan fail unless `commands.log` has `source` `cli` and not `mcp`.
 
 ## Do not
 
-- Task from this repo (inherits `user-archivist`)
-- Sandboxed `./bin/archivist` for writes (fixture HOME is outside the workspace)
+- Launch `agent` with this repo as `--workspace` (loads this checkout's MCP)
+- Leave `~/.cursor/mcp.json` servers off the fixture `mcp-disabled.json`
+- Sandbox `./bin/archivist` (fixture HOME is outside the workspace)
 - Score after the next `--prepare` (one checkout)
 - Skip `efficacy-gate.sh launch`

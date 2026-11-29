@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Refuse to launch an efficacy arm when isolation or snapshot layout is wrong.
 # Usage:
-#   efficacy-gate.sh mcp-ready
+#   efficacy-gate.sh cli-ready <arm>
 #   efficacy-gate.sh snapshot <snapshot>
 #   efficacy-gate.sh walls <run-dir> <arm>
 #   efficacy-gate.sh launch <arm> [snapshot]
@@ -14,8 +14,8 @@ source "$root/scripts/efficacy-paths.sh"
 cmd=${1:-}
 shift || true
 case "$cmd" in
-mcp-ready)
-  exec "$root/scripts/efficacy-mcp-ready.sh"
+cli-ready)
+  exec "$root/scripts/efficacy-cli-ready.sh" "${1:?arm}"
   ;;
 snapshot)
   snap=${1:-}
@@ -38,12 +38,11 @@ launch)
   arm=${1:?arm}
   snap=${2:-}
   case "$arm" in
-  control) ;;
-  seed | with)
-    "$root/scripts/efficacy-mcp-ready.sh"
+  control | seed | with)
+    "$root/scripts/efficacy-cli-ready.sh" "$arm"
     ;;
   feature | plan)
-    "$root/scripts/efficacy-mcp-ready.sh"
+    "$root/scripts/efficacy-cli-ready.sh" "$arm"
     "$0" snapshot "$snap"
     ;;
   *)
@@ -58,7 +57,7 @@ launch)
   echo "launch ok: $arm"
   ;;
 *)
-  echo "usage: efficacy-gate.sh mcp-ready|snapshot|walls|launch ..." >&2
+  echo "usage: efficacy-gate.sh cli-ready|snapshot|walls|launch ..." >&2
   exit 2
   ;;
 esac
