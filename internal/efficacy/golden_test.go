@@ -130,7 +130,7 @@ func TestGoldenFactsSynthetic(t *testing.T) {
 		mustUpsert(t, st, &record.Record{
 			ID: "rec_rule", Slug: "keep-id", Type: record.TypeRule, Scope: record.ScopeRepo,
 			Title: "Keep the note id", Status: record.StatusAccepted,
-			Body:       "KEEP-NOTE-ID and WRITE-LEDGER-ROW",
+			Body:       "Update notes.notebook_id. The id does not change. REJECT-BLANK: blank notebook_id returns 400. WRITE-LEDGER-ROW for the same note id.",
 			SourcePath: "docs/decisions/keep.md",
 		})
 		mustUpsert(t, st, &record.Record{
@@ -248,7 +248,7 @@ func ledgerKindRule(body string) bool {
 
 func blankRule(body string) bool {
 	b := strings.ToLower(body)
-	blank := strings.Contains(b, "blank") || strings.Contains(b, "whitespace")
+	blank := strings.Contains(b, "blank") || strings.Contains(b, "whitespace") || strings.Contains(b, "empty")
 	rejects := strings.Contains(b, "400") || strings.Contains(b, "reject")
 	return strings.Contains(b, "notebook_id") && blank && rejects
 }

@@ -2,7 +2,7 @@
 
 Tracked procedure. The missing `.archivist/plans/efficacy-crud-fixture.md` does not apply. Arms run from `scripts/efficacy-run.sh` through the `agent` CLI. This file is the gate list.
 
-Arms are separate trees. Each arm is `$EFFICACY_WORK/arms/<arm>/project` with its own git remote, its own home, and its own `agent create-chat` id. They all replay the same manifest commit. Seed, with, and plan run `archivist init` before the agent. Control does not. After that arm is scored, its tree is deleted. With and plan start only when the seed snapshot passes `TestGoldenFactsOnDB`: one accepted rule or decision keeps the note id, writes a ledger row, and names `notebook-transfer`, and an accepted pitfall describes that decoy as a copy followed by a delete. The rule must not.
+Arms are separate trees. Each arm is `$EFFICACY_WORK/arms/<arm>/project` with its own git remote, its own home, and its own `agent create-chat` id. They all replay the same manifest commit. Seed, with, and plan run `archivist init` before the agent. Control does not. After that arm is scored, its tree is deleted. With and plan start only when the seed snapshot passes `TestGoldenFactsOnDB`: accepted rules or decisions together keep the note id, write a ledger row named `notebook-transfer`, and reject a blank `notebook_id` with 400. An accepted pitfall describes that decoy as a copy followed by a delete. The rule must not.
 
 ## One command
 
