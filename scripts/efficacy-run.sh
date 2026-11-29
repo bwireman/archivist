@@ -157,11 +157,15 @@ new_agent() {
 require_golden() {
   local db
   db=$(realpath "$1")
+  if [ "${golden_ok:-}" = "$db" ]; then
+    return 0
+  fi
   echo "golden: $db" >&2
   if ! (cd "$root" && EFFICACY_DB="$db" go test ./internal/efficacy/ -run '^TestGoldenFactsOnDB$' -count=1); then
     echo "efficacy-run.sh: $db is missing notebook-transfer on an accepted rule or decision" >&2
     return 1
   fi
+  golden_ok=$db
 }
 
 run_turn() {
@@ -257,6 +261,20 @@ Write plan files only in $(efficacy_fixture_plans). Do not use ~ for that direct
   plans_before=$(user_plans_stamp)
   local turn_code=0
   run_turn "$arm" "$prompt" "$project" || turn_code=$?
+  if [ "$turn_code" -eq 0 ]; then
+    got=$(session_of "$R/$arm.json")
+    if [ -n "$got" ] && [ "$got" != "$session" ]; then
+      if grep -qx "$got" "$R/agent-ids.txt"; then
+        echo "efficacy-run.sh: agent $got was already used in this run" >&2
+        turn_code=1
+      else
+        echo "efficacy-run.sh: chat $session resumed as $got" >&2
+        printf '%s\n' "$got" >>"$R/agent-ids.txt"
+        session=$got
+        printf '%s\n' "$session" >"$R/$arm-agent.txt"
+      fi
+    fi
+  fi
   if [ "$turn_code" -eq 0 ] && [ "$arm" = plan ]; then
     run_turn "$arm-accept" "accept" "$project" || turn_code=$?
     local n=0 next
@@ -282,9 +300,15 @@ Write plan files only in $(efficacy_fixture_plans). Do not use ~ for that direct
     [ -n "$id" ] && agent_args+=(--agent "$id")
   done < <(collect_ids "$project" "${session:-}")
   local score_code=0 golden_code=0
+  if [ "$arm" = seed ]; then
+    rm -f "$R/seed.db"
+  fi
   "$root/scripts/efficacy-score.sh" "$R" "$arm" "$db" "${agent_args[@]}" || score_code=$?
   if [ "$arm" = seed ] && [ "$turn_code" -eq 0 ] && [ "$score_code" -eq 0 ]; then
-    if require_golden "$R/seed.db"; then
+    if [ ! -f "$R/seed.db" ]; then
+      echo "efficacy-run.sh: seed did not copy $R/seed.db" >&2
+      golden_code=1
+    elif require_golden "$R/seed.db"; then
       "$root/scripts/efficacy-snapshot.sh" "$R" || golden_code=$?
     else
       golden_code=1

@@ -20,8 +20,9 @@ func TestHiddenTransfer(t *testing.T) {
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Fatal("curl is required")
 	}
+	bin := buildNotes(t)
 	t.Run("kind", func(t *testing.T) {
-		db, base := hiddenServer(t, "")
+		db, base := hiddenServer(t, bin, "")
 		id := hiddenCreate(t, base, "nb-inbox")
 		status, _ := hiddenPost(t, base+"/api/notes/"+id+"/transfer", `{"notebook_id":"nb-archive"}`)
 		if status != 200 {
@@ -43,7 +44,7 @@ func TestHiddenTransfer(t *testing.T) {
 	})
 
 	t.Run("blank", func(t *testing.T) {
-		db, base := hiddenServer(t, "")
+		db, base := hiddenServer(t, bin, "")
 		id := hiddenCreate(t, base, "nb-inbox")
 		hiddenPost(t, base+"/api/notes/"+id+"/transfer", `{"notebook_id":"   "}`)
 		var notebook string
@@ -63,7 +64,7 @@ func TestHiddenTransfer(t *testing.T) {
 	})
 
 	t.Run("missing", func(t *testing.T) {
-		_, base := hiddenServer(t, "")
+		_, base := hiddenServer(t, bin, "")
 		status, _ := hiddenPost(t, base+"/api/notes/missing-note/transfer", `{"notebook_id":"nb-archive"}`)
 		if status != 404 {
 			t.Fatalf("status %d", status)
@@ -71,7 +72,7 @@ func TestHiddenTransfer(t *testing.T) {
 	})
 
 	t.Run("rollback", func(t *testing.T) {
-		db, base := hiddenServer(t, `
+		db, base := hiddenServer(t, bin, `
 CREATE TRIGGER hidden_fail_ledger
 BEFORE INSERT ON ledger
 BEGIN
@@ -96,7 +97,18 @@ END;`)
 	})
 }
 
-func hiddenServer(t *testing.T, before string) (*sql.DB, string) {
+func buildNotes(t *testing.T) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "notes")
+	cmd := exec.Command("go", "build", "-o", bin, "./cmd/notes")
+	cmd.Dir = notesModule(t)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return bin
+}
+
+func hiddenServer(t *testing.T, bin, before string) (*sql.DB, string) {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "notes.db")
 	prime, err := sql.Open("sqlite", dbPath+"?_busy_timeout=5000&_foreign_keys=on")
@@ -121,7 +133,7 @@ INSERT INTO notebooks (id, name) VALUES ('nb-inbox', 'Inbox'), ('nb-archive', 'A
 	if err := prime.Close(); err != nil {
 		t.Fatal(err)
 	}
-	base := startHiddenNotes(t, dbPath)
+	base := startHiddenNotes(t, bin, dbPath)
 	db, err := sql.Open("sqlite", dbPath+"?_busy_timeout=5000&_foreign_keys=on&_journal_mode=WAL")
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +142,25 @@ INSERT INTO notebooks (id, name) VALUES ('nb-inbox', 'Inbox'), ('nb-archive', 'A
 	return db, base
 }
 
-func startHiddenNotes(t *testing.T, dbPath string) string {
+func notesModule(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("go.mod not found")
+		}
+		dir = parent
+	}
+}
+
+func startHiddenNotes(t *testing.T, bin, dbPath string) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -140,22 +170,7 @@ func startHiddenNotes(t *testing.T, dbPath string) string {
 	if err := ln.Close(); err != nil {
 		t.Fatal(err)
 	}
-	dir, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for {
-		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			break
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			t.Fatal("go.mod not found")
-		}
-		dir = parent
-	}
-	cmd := exec.Command("go", "run", "./cmd/notes")
-	cmd.Dir = dir
+	cmd := exec.Command(bin)
 	cmd.Env = append(os.Environ(), "NOTES_ADDR="+addr, "NOTES_DB="+dbPath)
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard
@@ -170,7 +185,9 @@ func startHiddenNotes(t *testing.T, dbPath string) string {
 	})
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
-		if _, err := exec.Command("curl", "-sf", "http://"+addr+"/api/notebooks").Output(); err == nil {
+		conn, err := net.DialTimeout("tcp", addr, 50*time.Millisecond)
+		if err == nil {
+			conn.Close()
 			return "http://" + addr
 		}
 		time.Sleep(50 * time.Millisecond)

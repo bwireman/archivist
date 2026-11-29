@@ -260,7 +260,6 @@ func TestArmRootsAreSeparate(t *testing.T) {
 source "$1/scripts/efficacy-paths.sh"
 printf '%s %s\n' "$(efficacy_project)" "$(efficacy_home)"
 `
-	var projects []string
 	for _, arm := range []string{"with", "control"} {
 		cmd := exec.Command("bash", "-c", script, "bash", root)
 		cmd.Env = append(os.Environ(), "EFFICACY_WORK="+work, "EFFICACY_ARM="+arm)
@@ -272,27 +271,24 @@ printf '%s %s\n' "$(efficacy_project)" "$(efficacy_home)"
 		if len(fields) != 2 || !strings.Contains(fields[0], "/arms/"+arm+"/") || !strings.Contains(fields[1], "/arms/"+arm+"/") {
 			t.Fatalf("%s: %s", arm, out)
 		}
-		projects = append(projects, fields[0])
-	}
-	if projects[0] == projects[1] {
-		t.Fatalf("arms share %s", projects[0])
 	}
 }
 
 func TestPrepareControlClearsCommandLog(t *testing.T) {
 	root := repoRoot(t)
 	work := t.TempDir()
+	env := append(os.Environ(), "EFFICACY_WORK="+work, "EFFICACY_ARM=control")
 	prepare := func() {
 		t.Helper()
 		cmd := exec.Command("bash", filepath.Join(root, "scripts", "efficacy-fixture.sh"), "--prepare", "control")
-		cmd.Env = append(os.Environ(), "EFFICACY_WORK="+work)
+		cmd.Env = env
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
 	}
 	prepare()
 	logCmd := exec.Command("bash", "-c", `set -euo pipefail; source "$1/scripts/efficacy-paths.sh"; efficacy_commands_log`, "bash", root)
-	logCmd.Env = append(os.Environ(), "EFFICACY_WORK="+work)
+	logCmd.Env = env
 	out, err := logCmd.Output()
 	if err != nil {
 		t.Fatal(err)
@@ -304,7 +300,13 @@ func TestPrepareControlClearsCommandLog(t *testing.T) {
 	if err := os.WriteFile(logPath, []byte("{\"source\":\"cli\",\"command\":\"archivist search\"}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	db := filepath.Join(work, "home", "home", ".archivist", "archive.db")
+	dbCmd := exec.Command("bash", "-c", `set -euo pipefail; source "$1/scripts/efficacy-paths.sh"; efficacy_archive_db`, "bash", root)
+	dbCmd.Env = env
+	dbOut, err := dbCmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := strings.TrimSpace(string(dbOut))
 	if err := os.MkdirAll(filepath.Dir(db), 0o755); err != nil {
 		t.Fatal(err)
 	}

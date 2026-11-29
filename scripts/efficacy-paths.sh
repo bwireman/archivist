@@ -77,7 +77,6 @@ efficacy_prepared_commit() {
   printf '%s\n' "$(efficacy_root)/prepared-commit"
 }
 
-# Delete this arm's tree after it has been scored. Refuse any other path.
 wipe_arm() {
   local dir work
   dir=$(efficacy_root)
