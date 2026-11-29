@@ -581,13 +581,17 @@ func (s *Store) UpsertRecord(r *record.Record) error {
 	if err != nil {
 		return err
 	}
+	if found && stored.ContentHash == r.ContentHash && stored.SourcePath == r.SourcePath {
+		// Embed text did not change, so the vector and queue stay.
+		// fillRecordIdentity keeps an empty checkout, slug, supersedes,
+		// superseded_by, or provenance.
+		return s.fillRecordIdentity(stored, r)
+	}
 	if found {
-		// Content hash omits checkout, slug, supersedes, superseded_by, and
-		// provenance. An empty incoming value does not clear a stored one.
-		// Remember rebuilds the record without provenance. Global and dev
-		// scopes have no checkout, so an empty checkout there is stored.
-		keepCheckout := r.Scope != record.ScopeGlobal && r.Scope != record.ScopeDev
-		if r.Checkout == "" && keepCheckout {
+		// A content edit must not clear identity the caller left empty.
+		// Global and dev scopes have no checkout, so an empty checkout
+		// there is stored.
+		if r.Checkout == "" && r.Scope != record.ScopeGlobal && r.Scope != record.ScopeDev {
 			r.Checkout = stored.Checkout
 		}
 		if r.Slug == "" {
@@ -602,10 +606,6 @@ func (s *Store) UpsertRecord(r *record.Record) error {
 		if len(r.Supersedes) == 0 {
 			r.Supersedes = stored.Supersedes
 		}
-	}
-	if found && stored.ContentHash == r.ContentHash && stored.SourcePath == r.SourcePath {
-		// Embed text did not change, so the vector and queue stay.
-		return s.fillRecordIdentity(stored, r)
 	}
 	embedChanged := found && stored.EmbedText() != r.EmbedText()
 
@@ -865,6 +865,8 @@ func (s *Store) GetRecordByPath(checkout, path string) (*record.Record, bool, er
 	if checkout == "" {
 		return s.oneRecord(`SELECT `+recordCols+` FROM records WHERE checkout = '' AND source_path = ?`, path)
 	}
+	// An exact checkout hit is not enough: a second row stored under another
+	// spelling of this directory is the same path and must be an error.
 	rows, err := s.db.Query(`SELECT `+recordCols+` FROM records WHERE source_path = ? AND checkout != ''`, path)
 	if err != nil {
 		return nil, false, err
@@ -876,7 +878,7 @@ func (s *Store) GetRecordByPath(checkout, path string) (*record.Record, bool, er
 	}
 	var matched []*record.Record
 	for _, rec := range recs {
-		if rec.Checkout == checkout || config.SameCheckout(rec.Checkout, checkout) {
+		if checkoutListed(rec.Checkout, []string{checkout}) {
 			matched = append(matched, rec)
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -600,6 +601,38 @@ func TestUpsertPathMatchesCheckoutAlias(t *testing.T) {
 	}
 	if len(rows) != 1 || rows[0].ID != rec.ID || rows[0].Body != "edited" || rows[0].Checkout != canon {
 		t.Fatalf("rows %+v", rows)
+	}
+	other := *rec
+	other.ID = "rec_alias_dup"
+	other.Slug = "alias-dup"
+	other.SourcePath = "docs/decisions/alias-dup.md"
+	if err := st.UpsertRecord(&other); err != nil {
+		t.Fatal(err)
+	}
+	raw, err = sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`UPDATE records SET source_path = ?, checkout = ? WHERE id = ?`, rec.SourcePath, link, other.ID); err != nil {
+		_ = raw.Close()
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.GetRecordByPath(canon, rec.SourcePath); err == nil || !strings.Contains(err.Error(), "matches") {
+		t.Fatalf("duplicate path: %v", err)
+	}
+	raw, err = sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`DELETE FROM records WHERE id = ?`, other.ID); err != nil {
+		_ = raw.Close()
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
 	}
 	if err := st.DeleteRecordByPath(link, rec.SourcePath); err != nil {
 		t.Fatal(err)
