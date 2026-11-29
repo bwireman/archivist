@@ -176,6 +176,34 @@ func TestImportHomeSkipsCheckoutsAndRecordsWhenDevMoves(t *testing.T) {
 	}
 }
 
+func TestImportHomeSymlinkSkipsCheckouts(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	root := config.ArchivistHome()
+	writeImportMD(t, filepath.Join(root, "machine.md"), "rec_top", "global", "Top")
+	writeImportMD(t, filepath.Join(root, "checkouts", "abc", "plans", "plan.md"), "rec_plan", "global", "Plan")
+	link := filepath.Join(t.TempDir(), "home-link")
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(filepath.Join(t.TempDir(), "archive.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	cfg := config.Default()
+	cfg.Records.Global = link
+	if _, err := New(t.TempDir(), cfg, db).Import(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := db.GetRecordByID("rec_plan"); err != nil || ok {
+		t.Fatalf("plan imported ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := db.GetRecordByID("rec_top"); err != nil || !ok {
+		t.Fatalf("top ok=%v err=%v", ok, err)
+	}
+}
+
 func TestImportCustomGlobalDirWalksNestedMarkdown(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

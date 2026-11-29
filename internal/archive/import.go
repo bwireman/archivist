@@ -111,7 +111,7 @@ func (s *Service) walkHomeGlobal(dir string, fn func(virt, abs string) error) er
 	}
 	// The home store holds the database, checkouts, and the dev drop.
 	// Global import reads only the .md files sitting in that directory.
-	if home := config.ArchivistHome(); home != "" && samePath(dir, home) {
+	if home := config.ArchivistHome(); home != "" && config.SameCheckout(dir, home) {
 		return walkHomeTop(dir, fn)
 	}
 	dev := s.devDir()
@@ -137,8 +137,6 @@ func (s *Service) walkHomeGlobal(dir string, fn func(virt, abs string) error) er
 	})
 }
 
-// walkHomeTop imports .md files directly in the home store.
-// records/, checkouts/, and archive.db are not global sources.
 func walkHomeTop(dir string, fn func(virt, abs string) error) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
