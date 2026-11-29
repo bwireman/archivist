@@ -2,6 +2,7 @@ package embed
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -65,24 +66,36 @@ func (w *Worker) Run(ctx context.Context, opts WorkerOptions) (int, error) {
 		return 0, err
 	}
 	total := 0
+	var kept error
+	var prevSnap string
+	var haveSnap bool
 	for {
 		if err := ctx.Err(); err != nil {
 			return total, err
 		}
-		before := w.queueSnap()
 		n, err := w.drain(ctx, opts)
 		total += n
 		if opts.Once {
 			return total, err
 		}
+		if err != nil && kept == nil {
+			kept = err
+		}
 		if w.queueDepth() == 0 {
-			return total, err
+			return total, kept
 		}
-		if n == 0 && err != nil {
-			return total, err
-		}
-		if n == 0 && w.queueSnap() == before {
-			return total, fmt.Errorf("embed queue not draining (%d items remain)", w.queueDepth())
+		if n == 0 {
+			snap := w.queueSnap()
+			if haveSnap && snap == prevSnap {
+				if kept != nil {
+					return total, kept
+				}
+				return total, fmt.Errorf("embed queue not draining (%d items remain)", w.queueDepth())
+			}
+			prevSnap = snap
+			haveSnap = true
+		} else {
+			haveSnap = false
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
@@ -150,8 +163,10 @@ func (w *Worker) drain(ctx context.Context, opts WorkerOptions) (int, error) {
 		}
 		batch, err := st.DequeueEmbed(0)
 		if err != nil {
-			dequeueErr = err
-			break
+			if dequeueErr == nil {
+				dequeueErr = err
+			}
+			continue
 		}
 		for _, item := range batch {
 			jobs = append(jobs, job{st: st, item: item})
@@ -159,10 +174,7 @@ func (w *Worker) drain(ctx context.Context, opts WorkerOptions) (int, error) {
 	}
 	if len(jobs) == 0 {
 		n, err := w.drainFiles(ctx, opts)
-		if err == nil {
-			err = dequeueErr
-		}
-		return n, err
+		return n, errors.Join(dequeueErr, err)
 	}
 
 	sem := make(chan struct{}, opts.Concurrency)
@@ -193,10 +205,7 @@ func (w *Worker) drain(ctx context.Context, opts WorkerOptions) (int, error) {
 	if firstErr == nil {
 		firstErr = ferr
 	}
-	if firstErr == nil {
-		firstErr = dequeueErr
-	}
-	return done + fn, firstErr
+	return done + fn, errors.Join(dequeueErr, firstErr)
 }
 
 func (w *Worker) processOne(ctx context.Context, st *store.Store, item store.QueueItem) (bool, error) {
@@ -267,8 +276,10 @@ func (w *Worker) drainFiles(ctx context.Context, opts WorkerOptions) (int, error
 		}
 		items, err := st.DequeueFileEmbed()
 		if err != nil {
-			dequeueErr = err
-			break
+			if dequeueErr == nil {
+				dequeueErr = err
+			}
+			continue
 		}
 		for _, item := range items {
 			jobs = append(jobs, job{st: st, item: item})
@@ -300,10 +311,7 @@ func (w *Worker) drainFiles(ctx context.Context, opts WorkerOptions) (int, error
 		}(j)
 	}
 	wg.Wait()
-	if first == nil {
-		first = dequeueErr
-	}
-	return n, first
+	return n, errors.Join(dequeueErr, first)
 }
 
 func (w *Worker) processFile(ctx context.Context, st *store.Store, item store.FileQueueItem) (bool, error) {

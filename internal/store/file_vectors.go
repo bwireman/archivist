@@ -99,6 +99,9 @@ type FileQueueItem struct {
 }
 
 func (s *Store) FileQueueDepth() (int, error) {
+	if err := s.errClosed(); err != nil {
+		return 0, err
+	}
 	var n int
 	err := s.db.QueryRow(`SELECT COUNT(*) FROM file_embed_queue`).Scan(&n)
 	if noSuchTable(err) {
