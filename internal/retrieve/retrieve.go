@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/bwireman/archivist/internal/config"
 	"github.com/bwireman/archivist/internal/embed"
 	"github.com/bwireman/archivist/internal/record"
 	"github.com/bwireman/archivist/internal/store"
@@ -50,22 +51,6 @@ type Engine struct {
 	Checkout   string
 }
 
-type searchStore struct {
-	db   *store.Store
-	root string
-}
-
-func (e *Engine) searchStores() []searchStore {
-	if e == nil {
-		return nil
-	}
-	var out []searchStore
-	if e.Repo != nil {
-		out = append(out, searchStore{db: e.Repo})
-	}
-	return out
-}
-
 func (e *Engine) Search(ctx context.Context, embedder embed.Embedder, opts Options) ([]Result, error) {
 	results, _, err := e.search(ctx, embedder, opts, false)
 	return results, err
@@ -76,6 +61,9 @@ func (e *Engine) SearchWithCode(ctx context.Context, embedder embed.Embedder, op
 }
 
 func (e *Engine) search(ctx context.Context, embedder embed.Embedder, opts Options, withCode bool) ([]Result, []store.CodeHit, error) {
+	if e == nil || e.Repo == nil {
+		return nil, nil, nil
+	}
 	if opts.TopK <= 0 {
 		opts.TopK = DefaultTopK
 	}
@@ -89,22 +77,19 @@ func (e *Engine) search(ctx context.Context, embedder embed.Embedder, opts Optio
 	// vector hits that already cleared the floor; on their own they are noise.
 	ftsRank := map[string]keywordHit{}
 	anyTermRank := map[string]keywordHit{}
-	for _, src := range e.searchStores() {
-		st := src.db
-		ftsResults, err := st.SearchFTS(opts.Query, rankLimit, filter)
-		if err != nil {
-			return nil, nil, err
+	ftsResults, err := e.Repo.SearchFTS(opts.Query, rankLimit, filter)
+	if err != nil {
+		return nil, nil, err
+	}
+	for i, fr := range ftsResults {
+		rank := ftsRank
+		if fr.AnyTerm {
+			rank = anyTermRank
 		}
-		for i, fr := range ftsResults {
-			rank := ftsRank
-			if fr.AnyTerm {
-				rank = anyTermRank
-			}
-			if _, ok := rank[fr.RecordID]; ok {
-				continue
-			}
-			rank[fr.RecordID] = keywordHit{rank: i + 1, snippet: fr.Snippet}
+		if _, ok := rank[fr.RecordID]; ok {
+			continue
 		}
+		rank[fr.RecordID] = keywordHit{rank: i + 1, snippet: fr.Snippet}
 	}
 
 	var qEmb []float32
@@ -122,35 +107,31 @@ func (e *Engine) search(ctx context.Context, embedder embed.Embedder, opts Optio
 		cosine float64
 	}{}
 	if len(qEmb) > 0 {
-		for _, src := range e.searchStores() {
-			st := src.db
-			ranked, err := st.RankEmbeddings(qEmb, e.QueryModel, filter, rankLimit)
-			if err != nil {
-				return nil, nil, err
+		ranked, err := e.Repo.RankEmbeddings(qEmb, e.QueryModel, filter, rankLimit)
+		if err != nil {
+			return nil, nil, err
+		}
+		for i, row := range ranked {
+			if _, ok := vectorHit[row.RecordID]; ok {
+				continue
 			}
-			for i, row := range ranked {
-				if _, ok := vectorHit[row.RecordID]; ok {
-					continue
-				}
-				// Keep the original rank index. A weak vector-only hit is omitted
-				// rather than compacted, so later hits keep the rank they earned.
-				if _, inFTS := ftsRank[row.RecordID]; !inFTS && row.Score < vectorOnlyMinCosine {
-					continue
-				}
-				vectorHit[row.RecordID] = struct {
-					rank   int
-					cosine float64
-				}{rank: i + 1, cosine: row.Score}
+			// Keep the original rank index. A weak vector-only hit is omitted
+			// rather than compacted, so later hits keep the rank they earned.
+			if _, inFTS := ftsRank[row.RecordID]; !inFTS && row.Score < vectorOnlyMinCosine {
+				continue
 			}
+			vectorHit[row.RecordID] = struct {
+				rank   int
+				cosine float64
+			}{rank: i + 1, cosine: row.Score}
 		}
 	}
 
 	var code []store.CodeHit
-	if withCode && len(qEmb) > 0 && e.Repo != nil && e.Checkout != "" {
+	if withCode && len(qEmb) > 0 && e.Checkout != "" {
 		code, err = e.Repo.RankFileVectors(e.Checkout, qEmb, e.QueryModel, opts.TopK)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "search code: %v\n", err)
-			code = nil
+			return nil, nil, err
 		}
 	}
 
@@ -163,7 +144,7 @@ func (e *Engine) search(ctx context.Context, embedder embed.Embedder, opts Optio
 			ids = append(ids, id)
 		}
 	}
-	recs, err := e.lookupRecords(ids)
+	recs, err := e.Repo.GetRecordsByIDs(ids)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -261,35 +242,14 @@ func hitSource(ftsRank, vectorRank int) string {
 
 func overlayKey(rec *record.Record) string {
 	base := string(rec.Type) + "/" + rec.Slug
-	if rec.Checkout != "" {
-		return rec.Checkout + "\x00" + base
+	if rec.Checkout == "" {
+		return base
 	}
-	return base
-}
-
-func (e *Engine) lookupRecords(ids []string) (map[string]*record.Record, error) {
-	out := make(map[string]*record.Record, len(ids))
-	remaining := ids
-	for _, src := range e.searchStores() {
-		if len(remaining) == 0 {
-			break
-		}
-		found, err := src.db.GetRecordsByIDs(remaining)
-		if err != nil {
-			return nil, err
-		}
-		next := make([]string, 0, len(remaining))
-		for _, id := range remaining {
-			rec, ok := found[id]
-			if !ok {
-				next = append(next, id)
-				continue
-			}
-			out[id] = rec
-		}
-		remaining = next
+	checkout := rec.Checkout
+	if canon, err := config.Canonical(checkout); err == nil && canon != "" {
+		checkout = canon
 	}
-	return out, nil
+	return checkout + "\x00" + base
 }
 
 func rrfScore(ftsRank, vectorRank int) float64 {

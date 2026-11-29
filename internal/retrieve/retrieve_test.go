@@ -414,6 +414,47 @@ func TestSearchExtraKeepsSameSlug(t *testing.T) {
 	}
 }
 
+func TestSearchOverlayCollapsesCheckoutAlias(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(dir, "alias")
+	if err := os.Symlink(real, alias); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(filepath.Join(t.TempDir(), "archive.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, row := range []struct {
+		id, checkout string
+	}{
+		{"rec_real", real},
+		{"rec_alias", alias},
+	} {
+		if err := st.UpsertRecord(&record.Record{
+			ID: row.id, Slug: "billing", Type: record.TypeDecision, Scope: record.ScopeRepo,
+			Title: "Billing", Status: record.StatusAccepted, Body: "billing policy",
+			SourcePath: "docs/" + row.id + ".md", Checkout: row.checkout,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	results, err := (&retrieve.Engine{Repo: st}).Search(context.Background(), nil, retrieve.Options{Query: "billing", TopK: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].Record.Slug != "billing" {
+		t.Fatalf("alias overlay %+v", results)
+	}
+	if results[0].Record.ID != "rec_real" && results[0].Record.ID != "rec_alias" {
+		t.Fatalf("winner %+v", results[0].Record)
+	}
+}
+
 func TestExtraArchiveSortsAfterWeakerCheckoutHit(t *testing.T) {
 	repo, err := store.Open(filepath.Join(t.TempDir(), "repo.db"))
 	if err != nil {
