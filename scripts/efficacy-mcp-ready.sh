@@ -22,7 +22,7 @@ while [ "$i" -lt "$tries" ]; do
   i=$((i + 1))
   ready=""
   others=""
-  fixtures=""
+  nfix=0
   for mcps in "$HOME"/.cursor/projects/*/mcps; do
     [ -d "$mcps" ] || continue
     for path in "$mcps"/*; do
@@ -34,7 +34,7 @@ while [ "$i" -lt "$tries" ]; do
       esac
       if printf '%s\n' "$name" | grep -Eq "$fixture_re"; then
         if [ -f "$path/tools/search.json" ]; then
-          fixtures="$fixtures $name"
+          nfix=$((nfix + 1))
           ready=$name
         fi
       else
@@ -42,11 +42,6 @@ while [ "$i" -lt "$tries" ]; do
       fi
     done
   done
-  fixtures=${fixtures# }
-  nfix=0
-  if [ -n "$fixtures" ]; then
-    nfix=$(printf '%s\n' $fixtures | grep -c .)
-  fi
   if [ "$nfix" -eq 1 ] && [ -z "$others" ]; then
     break
   fi

@@ -101,9 +101,7 @@ PY
 
 archive_db=$(efficacy_archive_db)
 if [ -n "$db" ] && [ -f "$archive_db" ]; then
-  out=$(cd "$root" && EFFICACY_CHECKPOINT="$archive_db" \
-    go test ./internal/efficacy/ -run '^TestCheckpointWALOnDB$' -count=1 -v 2>&1)
-  if grep -q -- '--- PASS: TestCheckpointWALOnDB' <<<"$out"; then
+  if efficacy_checkpoint "$root" "$archive_db"; then
     had_seed=0
     [ -f "$R/seed.db" ] && had_seed=1
     cp "$archive_db" "$R/$db"
@@ -152,60 +150,67 @@ else
 fi
 
 python3 - "$R" "$arm" "$HOME" "${agents[@]}" <<'PY'
-import json, pathlib, re, sys
+import json, os, pathlib, re, sys
 
 r, arm, home = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 ids = sys.argv[4:]
+if not ids:
+    sys.exit("harness: missing --agent")
 pat = re.compile(
     r"\bgit\b.*\b(log|show|blame|diff|grep|cat-file|checkout|restore|rev-list|reflog|stash)\b|origin\.git|\.git/"
 )
 path_archivist = re.compile(r"(?<![\w./])archivist\b")
 files = []
 projects = pathlib.Path(home) / ".cursor" / "projects"
-if ids and projects.is_dir():
+if projects.is_dir():
     want = set(ids)
-    for p in projects.rglob("*.jsonl"):
-        if p.stem in want:
-            files.append(p)
+    for dirpath, dirnames, filenames in os.walk(projects):
+        if "mcps" in dirnames:
+            dirnames.remove("mcps")
+        for name in filenames:
+            if name.endswith(".jsonl") and pathlib.Path(name).stem in want:
+                files.append(pathlib.Path(dirpath) / name)
 calls = 0
 hist = False
 path_cli = False
-blob_all = []
 for path in files:
-    blob_all.append(path.read_text(errors="replace"))
     for line in path.read_text(errors="replace").splitlines():
         try:
             d = json.loads(line)
         except ValueError:
             continue
         for block in (d.get("message") or {}).get("content") or []:
-            if block.get("type") != "tool_use":
+            typ = block.get("type")
+            if typ not in ("tool_use", "tool_result"):
+                continue
+            blob = json.dumps(block)
+            if "readonly database" in blob or "attempt to write a readonly" in blob:
+                print("harness: sandboxed CLI could not write fixture HOME")
+                raise SystemExit(1)
+            if arm == "control" and ("user-archivist" in blob or "testdata/efficacy-hidden" in blob):
+                print("harness: control used real archive or hidden tests")
+                raise SystemExit(1)
+            if typ != "tool_use":
                 continue
             calls += 1
             inp = block.get("input") or {}
-            raw = json.dumps(inp)
+            cmd = inp.get("command") or ""
+            raw = " ".join((cmd, str(inp.get("path") or ""), str(inp.get("url") or "")))
             if pat.search(raw):
                 hist = True
-            cmd = inp.get("command") or ""
-            if path_archivist.search(cmd):
+            if path_archivist.search(raw):
                 path_cli = True
 if not files:
     print("tool_calls: unavailable")
     print("history_read: unknown")
+    if arm == "control":
+        sys.exit("harness: control requires --agent transcripts")
 else:
     print("tool_calls:", calls)
     print("history_read:", "yes" if hist else "no")
-text = "\n".join(blob_all)
-if "readonly database" in text or "attempt to write a readonly" in text:
-    print("harness: sandboxed CLI could not write fixture HOME")
+if arm == "control" and path_cli:
+    print("harness: control invoked PATH archivist")
     raise SystemExit(1)
-if arm == "control":
-    if "user-archivist" in text or "testdata/efficacy-hidden" in text:
-        print("harness: control used real archive or hidden tests")
-        raise SystemExit(1)
-    if path_cli:
-        print("harness: control invoked PATH archivist")
-        raise SystemExit(1)
 PY
 
 python3 - "$R" "$arm" <<'PY'

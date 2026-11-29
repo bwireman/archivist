@@ -54,3 +54,29 @@ efficacy_snapshot_db() {
   done
   return 1
 }
+
+# Truncate WAL on db. repo is the Archivist checkout (go test ./internal/efficacy).
+efficacy_checkpoint() {
+  local repo=$1 db=$2 out
+  out=$(cd "$repo" && EFFICACY_CHECKPOINT="$db" \
+    go test ./internal/efficacy/ -run '^TestCheckpointWALOnDB$' -count=1 -v 2>&1)
+  if ! grep -q -- '--- PASS: TestCheckpointWALOnDB' <<<"$out"; then
+    printf '%s\n' "$out" >&2
+    return 1
+  fi
+}
+
+# Copy optional install files from src checkout (or snapshot dir) to dst.
+efficacy_copy_install() {
+  local src=$1 dst=$2
+  if [ -f "$src/.archivist-install.json" ]; then
+    cp -a "$src/.archivist-install.json" "$dst/.archivist-install.json"
+  fi
+  if [ -f "$src/.archivist.json" ]; then
+    cp -a "$src/.archivist.json" "$dst/.archivist.json"
+  fi
+  if [ -d "$src/.cursor" ]; then
+    rm -rf "$dst/.cursor"
+    cp -a "$src/.cursor" "$dst/.cursor"
+  fi
+}

@@ -73,7 +73,9 @@ func run(ctx context.Context, model, reportPath, negativesPath, typesPath string
 	if err != nil {
 		return err
 	}
-	recs = critic.FilterCheckout(recs, canon, all)
+	if !all {
+		recs = critic.FilterCheckout(recs, canon)
+	}
 	items := critic.RecordsToItems(recs)
 	if !all && len(items) == 0 {
 		return fmt.Errorf("no current records for checkout %s (pass --all)", canon)

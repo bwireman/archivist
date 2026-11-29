@@ -60,12 +60,9 @@ func TestFilterCheckout(t *testing.T) {
 		{Title: "other", Body: "b", Checkout: "/else"},
 		{Title: "global", Body: "b", Checkout: ""},
 	}
-	got := FilterCheckout(recs, "/repo", false)
+	got := FilterCheckout(recs, "/repo")
 	if len(got) != 1 || got[0].Title != "here" {
 		t.Fatalf("%#v", got)
-	}
-	if len(FilterCheckout(recs, "/repo", true)) != 3 {
-		t.Fatal("all")
 	}
 }
 

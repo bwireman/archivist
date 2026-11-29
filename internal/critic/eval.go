@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/bwireman/archivist/internal/config"
 	"github.com/bwireman/archivist/internal/record"
 )
 
@@ -187,17 +188,14 @@ func LoadTypeGold(r io.Reader) ([]Item, error) {
 	return out, nil
 }
 
-// FilterCheckout keeps repo rows for checkout. all keeps every row.
-func FilterCheckout(recs []*record.Record, checkout string, all bool) []*record.Record {
-	if all {
-		return recs
-	}
+// FilterCheckout keeps repo rows for checkout. Empty checkout (global/dev) is left out.
+func FilterCheckout(recs []*record.Record, checkout string) []*record.Record {
 	var out []*record.Record
 	for _, rec := range recs {
-		if rec == nil {
+		if rec == nil || rec.Checkout == "" {
 			continue
 		}
-		if rec.Checkout == checkout {
+		if config.SameCheckout(rec.Checkout, checkout) {
 			out = append(out, rec)
 		}
 	}

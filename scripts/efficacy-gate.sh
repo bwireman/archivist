@@ -19,11 +19,11 @@ mcp-ready)
   ;;
 snapshot)
   snap=${1:-}
-  if ! efficacy_snapshot_db "$snap" >/dev/null; then
+  db=$(efficacy_snapshot_db "$snap") || {
     echo "efficacy-gate.sh: snapshot has no archive.db, index.db, or seed.db ($snap)" >&2
     exit 1
-  fi
-  echo "snapshot ok: $(efficacy_snapshot_db "$snap")"
+  }
+  echo "snapshot ok: $db"
   ;;
 walls)
   R=$(realpath "${1:?run-dir}")
@@ -39,17 +39,16 @@ launch)
   snap=${2:-}
   case "$arm" in
   control) ;;
-  seed | with | plan | feature)
+  seed | with)
     "$root/scripts/efficacy-mcp-ready.sh"
+    ;;
+  feature | plan)
+    "$root/scripts/efficacy-mcp-ready.sh"
+    "$0" snapshot "$snap"
     ;;
   *)
     echo "usage: efficacy-gate.sh launch seed|with|plan|control|feature [snapshot]" >&2
     exit 2
-    ;;
-  esac
-  case "$arm" in
-  feature | plan)
-    "$0" snapshot "$snap"
     ;;
   esac
   if [ ! -f "$(efficacy_prepared_commit)" ]; then

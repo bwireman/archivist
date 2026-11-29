@@ -41,8 +41,8 @@ if [ "${1:-}" = "--prepare" ]; then
   case "$mode" in
   with | control) ;;
   feature | plan)
-    if [ -z "$snap" ] || { [ ! -d "$snap" ] && [ ! -f "$snap" ]; }; then
-      echo "efficacy-fixture.sh: snapshot dir or database required" >&2
+    if ! efficacy_snapshot_db "$snap" >/dev/null; then
+      echo "efficacy-fixture.sh: snapshot has no archive.db, index.db, or seed.db ($snap)" >&2
       exit 1
     fi
     ;;
@@ -203,16 +203,7 @@ restore_snapshot() {
   if [ -f "$snap" ]; then
     snap_dir=$(dirname "$snap")
   fi
-  if [ -f "$snap_dir/.archivist.json" ]; then
-    cp -a "$snap_dir/.archivist.json" "$dest/.archivist.json"
-  fi
-  if [ -f "$snap_dir/.archivist-install.json" ]; then
-    cp -a "$snap_dir/.archivist-install.json" "$dest/.archivist-install.json"
-  fi
-  if [ -d "$snap_dir/.cursor" ]; then
-    rm -rf "$dest/.cursor"
-    cp -a "$snap_dir/.cursor" "$dest/.cursor"
-  fi
+  efficacy_copy_install "$snap_dir" "$dest"
   write_shim
   archive_db=$(efficacy_archive_db)
   mkdir -p "$(dirname "$archive_db")"
