@@ -94,7 +94,11 @@ func (s *Store) InsertLink(primary string, link Link) error {
 		return err
 	}
 	if norm.FromCheckout == "" {
-		norm.FromCheckout = primary
+		from, err := config.Canonical(primary)
+		if err != nil {
+			return err
+		}
+		norm.FromCheckout = from
 	}
 	_, err = s.db.Exec(`INSERT OR IGNORE INTO record_links (kind, from_checkout, from_id, to_root, to_id) VALUES (?, ?, ?, ?, ?)`,
 		norm.Kind, norm.FromCheckout, norm.FromID, norm.ToRoot, norm.ToID)
@@ -112,11 +116,29 @@ func (s *Store) DeleteLink(primary string, link Link) error {
 		return err
 	}
 	if norm.FromCheckout == "" {
-		norm.FromCheckout = primary
+		from, err := config.Canonical(primary)
+		if err != nil {
+			return err
+		}
+		norm.FromCheckout = from
 	}
-	_, err = s.db.Exec(`DELETE FROM record_links WHERE kind = ? AND from_checkout = ? AND from_id = ? AND to_root = ? AND to_id = ?`,
-		norm.Kind, norm.FromCheckout, norm.FromID, norm.ToRoot, norm.ToID)
-	return err
+	rows, err := s.ListLinks()
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.Kind != norm.Kind || row.FromID != norm.FromID || row.ToRoot != norm.ToRoot || row.ToID != norm.ToID {
+			continue
+		}
+		if row.FromCheckout != "" && !config.SameCheckout(row.FromCheckout, norm.FromCheckout) {
+			continue
+		}
+		if _, err = s.db.Exec(`DELETE FROM record_links WHERE kind = ? AND from_checkout = ? AND from_id = ? AND to_root = ? AND to_id = ?`,
+			row.Kind, row.FromCheckout, row.FromID, row.ToRoot, row.ToID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // NewLink resolves a CLI or MCP link request against primary.

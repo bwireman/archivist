@@ -162,7 +162,7 @@ func readLiteral(root string, patterns []string, budget *sourceBudget, filter *i
 		if info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			continue
 		}
-		text, _, err := readPrefix(path, min(maxBytesPerFile, budget.remain()))
+		text, clipped, err := readPrefix(path, min(maxBytesPerFile, budget.remain()))
 		if err != nil {
 			return nil, false, err
 		}
@@ -171,6 +171,9 @@ func readLiteral(root string, patterns []string, budget *sourceBudget, filter *i
 		}
 		budget.used += len(text)
 		files = append(files, SourceFile{Path: rel, Text: text})
+		if clipped && budget.remain() == 0 {
+			omitted = true
+		}
 	}
 	return files, omitted, nil
 }

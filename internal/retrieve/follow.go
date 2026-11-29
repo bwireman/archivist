@@ -81,7 +81,7 @@ func Follow(ctx context.Context, e *Engine, embedder embed.Embedder, opts Option
 		if e.Checkout == "" && edge.Kind == store.LinkPin {
 			continue
 		}
-		if e.Checkout != "" && edge.FromCheckout != "" && edge.FromCheckout != e.Checkout {
+		if e.Checkout != "" && edge.FromCheckout != "" && !config.SameCheckout(edge.FromCheckout, e.Checkout) {
 			continue
 		}
 		switch edge.Kind {
@@ -214,12 +214,16 @@ func searchRepoLink(ctx context.Context, parent *Engine, embedder embed.Embedder
 		cache[edge.ToRoot] = link
 		return link
 	}
+	// A legacy checkout file is that checkout. The home database holds every
+	// checkout, so a repo edge keeps only that checkout's rows. An empty
+	// checkout is global or dev, not the linked repo.
+	home := !legacyCheckoutDB(edge.ToRoot)
 	kept := hits[:0]
 	for _, hit := range hits {
 		if hit.Record == nil {
 			continue
 		}
-		if hit.Record.Checkout != "" && hit.Record.Checkout != edge.ToRoot && hit.Record.Checkout != target {
+		if home && (hit.Record.Checkout == "" || !config.SameCheckout(hit.Record.Checkout, target)) {
 			continue
 		}
 		kept = append(kept, hit)
@@ -282,10 +286,18 @@ func withGetSource(link GetLink, budget *sourceBudget) (GetLink, error) {
 
 func sourcePatterns(link SearchLink) []string {
 	if link.Kind == store.LinkRepo {
-		if len(link.Hits) == 0 {
-			return nil
+		seen := map[string]struct{}{}
+		var patterns []string
+		for _, hit := range link.Hits {
+			for _, pattern := range hit.AppliesTo {
+				if _, ok := seen[pattern]; ok {
+					continue
+				}
+				seen[pattern] = struct{}{}
+				patterns = append(patterns, pattern)
+			}
 		}
-		return link.Hits[0].AppliesTo
+		return patterns
 	}
 	if link.Record == nil {
 		return nil
@@ -300,7 +312,22 @@ func takeSource(root string, patterns []string, budget *sourceBudget) ([]SourceF
 	if budget.remain() == 0 {
 		return nil, true, nil
 	}
+	info, err := os.Stat(root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	if !info.IsDir() {
+		return nil, false, nil
+	}
 	return readSource(root, patterns, budget)
+}
+
+func legacyCheckoutDB(root string) bool {
+	info, err := os.Stat(config.LegacyIndexPath(root))
+	return err == nil && !info.IsDir()
 }
 
 func openLinked(root string, opened map[string]*store.Store) (*store.Store, error) {
@@ -308,7 +335,7 @@ func openLinked(root string, opened map[string]*store.Store) (*store.Store, erro
 		return db, nil
 	}
 	path := config.LegacyIndexPath(root)
-	if info, err := os.Stat(path); err != nil || info.IsDir() {
+	if !legacyCheckoutDB(root) {
 		path = config.StorePath(root)
 	}
 	db, err := store.OpenReadOnly(path)

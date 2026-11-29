@@ -88,6 +88,72 @@ func TestFollowLinks(t *testing.T) {
 	}
 }
 
+func TestRepoLinkSkipsOtherCheckouts(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	primary := t.TempDir()
+	peer := t.TempDir()
+	peerCanon, err := config.Canonical(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(config.StorePath(primary))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	for _, rec := range []*record.Record{
+		{ID: "rec_local", Slug: "local", Title: "local", Body: "local", Checkout: primary, Scope: record.ScopeRepo},
+		{ID: "rec_peer", Slug: "peer", Title: "peer", Body: "remote topic", Checkout: peerCanon, Scope: record.ScopeRepo},
+		{ID: "rec_global", Slug: "global", Title: "global", Body: "remote topic", Scope: record.ScopeGlobal},
+	} {
+		rec.Type = record.TypeFeature
+		rec.Status = record.StatusAccepted
+		rec.SourcePath = "docs/" + rec.Slug + ".md"
+		if err := db.UpsertRecord(rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.InsertLink(primary, store.Link{Kind: store.LinkRepo, FromID: "rec_local", ToRoot: peer}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := retrieve.Follow(context.Background(), &retrieve.Engine{Repo: db, Checkout: primary}, nil, retrieve.Options{Query: "remote", TopK: 5}, []retrieve.Result{
+		{Record: &record.Record{ID: "rec_local"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || len(got[0].Hits) != 1 || got[0].Hits[0].ID != "rec_peer" {
+		t.Fatalf("hits %#v", got)
+	}
+}
+
+func TestFollowUsesCheckoutAlias(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	peer := t.TempDir()
+	repo := openFollowDB(t, real)
+	peerDB := openFollowDB(t, peer)
+	seedFollow(t, repo, "rec_local", "local topic")
+	seedFollow(t, peerDB, "rec_remote", "remote topic")
+	if err := repo.InsertLink(real, store.Link{Kind: store.LinkPin, ToRoot: peer, ToID: "rec_remote"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := retrieve.Follow(context.Background(), &retrieve.Engine{Repo: repo, Checkout: link}, nil, retrieve.Options{Query: "remote"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Kind != store.LinkPin || got[0].Missing != "" {
+		t.Fatalf("alias follow %#v", got)
+	}
+}
+
 func openFollowDB(t *testing.T, dir string) *store.Store {
 	t.Helper()
 	db, err := store.Open(config.LegacyIndexPath(dir))
