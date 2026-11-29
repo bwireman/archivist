@@ -109,6 +109,11 @@ func (s *Service) walkHomeGlobal(dir string, fn func(virt, abs string) error) er
 	if _, err := os.Stat(dir); os.IsNotExist(err) {
 		return nil
 	}
+	// The home store holds the database, checkouts, and the dev drop.
+	// Global import reads only the .md files sitting in that directory.
+	if home := config.ArchivistHome(); home != "" && samePath(dir, home) {
+		return walkHomeTop(dir, fn)
+	}
 	dev := s.devDir()
 	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -130,6 +135,28 @@ func (s *Service) walkHomeGlobal(dir string, fn func(virt, abs string) error) er
 		virt := config.VirtualHomeGlobalPath(filepath.ToSlash(rel))
 		return fn(virt, path)
 	})
+}
+
+// walkHomeTop imports .md files directly in the home store.
+// records/, checkouts/, and archive.db are not global sources.
+func walkHomeTop(dir string, fn func(virt, abs string) error) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, d := range entries {
+		if d.IsDir() {
+			continue
+		}
+		name := d.Name()
+		if !strings.HasSuffix(strings.ToLower(name), ".md") {
+			continue
+		}
+		if err := fn(config.VirtualHomeGlobalPath(name), filepath.Join(dir, name)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func samePath(a, b string) bool {

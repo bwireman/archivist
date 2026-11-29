@@ -135,6 +135,84 @@ Note.
 	}
 }
 
+func TestImportHomeSkipsCheckoutsAndRecordsWhenDevMoves(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	repo := t.TempDir()
+	db, err := store.Open(filepath.Join(t.TempDir(), "archive.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	root := config.ArchivistHome()
+	writeImportMD(t, filepath.Join(root, "machine.md"), "rec_top", "global", "Top")
+	writeImportMD(t, filepath.Join(root, "records", "old.md"), "rec_old_records", "global", "Old records")
+	writeImportMD(t, filepath.Join(root, "checkouts", "abc", "plans", "plan.md"), "rec_plan", "global", "Plan")
+	dev := filepath.Join(home, "decisions")
+	writeImportMD(t, filepath.Join(dev, "personal.md"), "rec_dev", "dev", "Personal")
+	cfg := config.Default()
+	cfg.Records.Dev = "~/decisions"
+	svc := New(repo, cfg, db)
+	res, err := svc.Import()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Imported != 2 {
+		t.Fatalf("imported %d", res.Imported)
+	}
+	if _, ok, err := db.GetRecordByID("rec_plan"); err != nil || ok {
+		t.Fatalf("plan imported ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := db.GetRecordByID("rec_old_records"); err != nil || ok {
+		t.Fatalf("records/ imported as global ok=%v err=%v", ok, err)
+	}
+	top, ok, err := db.GetRecordByID("rec_top")
+	if err != nil || !ok || top.Scope != record.ScopeGlobal || top.SourcePath != "global/machine.md" {
+		t.Fatalf("top ok=%v err=%v rec=%+v", ok, err, top)
+	}
+	got, ok, err := db.GetRecordByID("rec_dev")
+	if err != nil || !ok || got.Scope != record.ScopeDev || got.SourcePath != "user/personal.md" {
+		t.Fatalf("dev ok=%v err=%v rec=%+v", ok, err, got)
+	}
+}
+
+func TestImportCustomGlobalDirWalksNestedMarkdown(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	repo := t.TempDir()
+	db, err := store.Open(filepath.Join(t.TempDir(), "archive.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	dir := filepath.Join(home, "global-notes")
+	writeImportMD(t, filepath.Join(dir, "nested", "note.md"), "rec_nested", "global", "Nested")
+	cfg := config.Default()
+	cfg.Records.Global = dir
+	svc := New(repo, cfg, db)
+	if _, err := svc.Import(); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := db.GetRecordByID("rec_nested")
+	if err != nil || !ok {
+		t.Fatalf("nested ok=%v err=%v", ok, err)
+	}
+	if got.SourcePath != "global/nested/note.md" {
+		t.Fatalf("path %q", got.SourcePath)
+	}
+}
+
+func writeImportMD(t *testing.T, path, id, scope, title string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "---\nid: " + id + "\ntype: decision\nscope: " + scope + "\nstatus: accepted\ntitle: " + title + "\n---\n\nBody.\n"
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestImportMatchesByIDKeepsSourcePath(t *testing.T) {
 	repo := t.TempDir()
 	repoDB, err := store.Open(filepath.Join(t.TempDir(), "repo.db"))

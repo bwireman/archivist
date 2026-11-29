@@ -540,9 +540,15 @@ func UserRecordsDir() string {
 	return filepath.Join(home, "records")
 }
 
+// DevRecordsDir is the dev-scope import folder.
+// Empty is ~/.archivist/records. ~/ and an absolute path are that directory.
+// Any other relative path is under ~/.archivist.
 func (c *Config) DevRecordsDir() string {
 	if c != nil {
 		if p := strings.TrimSpace(c.Records.Dev); p != "" {
+			if expanded, ok := expandHomePath(p); ok {
+				return expanded
+			}
 			if filepath.IsAbs(p) {
 				return p
 			}

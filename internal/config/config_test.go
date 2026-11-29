@@ -286,6 +286,27 @@ func TestGlobalDirDefaultsToArchivistHome(t *testing.T) {
 	}
 }
 
+func TestDevRecordsDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if got := config.Default().DevRecordsDir(); got != filepath.Join(home, ".archivist", "records") {
+		t.Fatalf("empty: %q", got)
+	}
+	cfg := config.Default()
+	cfg.Records.Dev = "notes"
+	if got := cfg.DevRecordsDir(); got != filepath.Join(home, ".archivist", "notes") {
+		t.Fatalf("relative: %q", got)
+	}
+	cfg.Records.Dev = "~/decisions"
+	if got := cfg.DevRecordsDir(); got != filepath.Join(home, "decisions") {
+		t.Fatalf("tilde: %q", got)
+	}
+	cfg.Records.Dev = filepath.Join(home, "abs")
+	if got := cfg.DevRecordsDir(); got != filepath.Join(home, "abs") {
+		t.Fatalf("absolute: %q", got)
+	}
+}
+
 func TestStorePaths(t *testing.T) {
 	dir := t.TempDir()
 	home := t.TempDir()
