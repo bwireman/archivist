@@ -1683,6 +1683,24 @@ func (s *Store) DeleteFile(checkout, path string) error {
 	return tx.Commit()
 }
 
+// FileCheckoutKeys lists every checkout spelling stored on files.
+func (s *Store) FileCheckoutKeys() ([]string, error) {
+	rows, err := s.db.Query(`SELECT DISTINCT checkout FROM files`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var checkout string
+		if err := rows.Scan(&checkout); err != nil {
+			return nil, err
+		}
+		out = append(out, checkout)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) AllFilePaths(checkout string) ([]string, error) {
 	rows, err := s.db.Query(`SELECT path FROM files WHERE checkout = ?`, checkout)
 	if err != nil {
@@ -2000,6 +2018,11 @@ func (s *Store) ExploreCode(checkout, query string, limit int) (CodeSearch, erro
 	var out CodeSearch
 	if strings.TrimSpace(query) == "" {
 		return out, nil
+	}
+	if checkout != "" {
+		if canon, err := config.Canonical(checkout); err == nil {
+			checkout = canon
+		}
 	}
 	if limit <= 0 {
 		limit = DefaultExploreLimit

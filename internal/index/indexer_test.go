@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/bwireman/archivist/internal/config"
 	"github.com/bwireman/archivist/internal/index"
@@ -74,6 +75,43 @@ func TestIndexSymlinkedRoot(t *testing.T) {
 	}
 	if len(syms) == 0 {
 		t.Fatal("expected symbols from symlinked root")
+	}
+}
+
+func TestIndexCollapsesCheckoutAlias(t *testing.T) {
+	real := t.TempDir()
+	writeFile(t, real, "foo.go", "package foo\n\nfunc Bar() {}\n")
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	idx, st := newIndexer(t, link)
+	idx.Checkout = link
+	if err := st.ReplaceFileMap(store.FileRecord{
+		Checkout: link, Path: "old.go", ContentHash: "old", IndexedAt: time.Now().UTC(),
+	}, []store.Symbol{{
+		Name: "Old", Kind: "function_declaration", Line: 1, Exported: true,
+	}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := idx.Index(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	canon, err := config.Canonical(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	syms, err := st.SymbolsForFile(canon, "foo.go")
+	if err != nil || len(syms) == 0 || syms[0].Name != "Bar" {
+		t.Fatalf("canonical symbols %+v err=%v", syms, err)
+	}
+	left, err := st.AllFilePaths(link)
+	if err != nil || len(left) != 0 {
+		t.Fatalf("alias files %+v err=%v", left, err)
+	}
+	found, err := st.ExploreCode(link, "Bar", 10)
+	if err != nil || len(found.Symbols) != 1 || found.Symbols[0].Name != "Bar" {
+		t.Fatalf("map via symlink %+v err=%v", found.Symbols, err)
 	}
 }
 

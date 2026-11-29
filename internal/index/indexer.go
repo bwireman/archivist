@@ -36,6 +36,13 @@ func (idx *Indexer) Index(ctx context.Context, scopePath string) (Progress, erro
 		return idx.progress, err
 	}
 	idx.RepoRoot = resolved
+	if idx.Checkout != "" {
+		checkout, err := config.Canonical(idx.Checkout)
+		if err != nil {
+			return idx.progress, err
+		}
+		idx.Checkout = checkout
+	}
 
 	root := idx.RepoRoot
 	if scopePath != "" {
@@ -330,7 +337,32 @@ var binaryExts = map[string]bool{
 }
 
 func (idx *Indexer) pruneFiles(seen map[string]struct{}, scopePath string) error {
-	paths, err := idx.Store.AllFilePaths(idx.Checkout)
+	if err := idx.pruneCheckout(idx.Checkout, seen, scopePath, false); err != nil {
+		return err
+	}
+	if idx.Checkout == "" {
+		return nil
+	}
+	keys, err := idx.Store.FileCheckoutKeys()
+	if err != nil {
+		return err
+	}
+	for _, key := range keys {
+		if key == idx.Checkout || !config.SameCheckout(key, idx.Checkout) {
+			continue
+		}
+		if err := idx.pruneCheckout(key, nil, scopePath, true); err != nil {
+			return err
+		}
+		if err := idx.Store.DeleteCommitsExcept(key, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (idx *Indexer) pruneCheckout(checkout string, seen map[string]struct{}, scopePath string, dropAll bool) error {
+	paths, err := idx.Store.AllFilePaths(checkout)
 	if err != nil {
 		return err
 	}
@@ -338,12 +370,15 @@ func (idx *Indexer) pruneFiles(seen map[string]struct{}, scopePath string) error
 		if !pathInScope(p, scopePath) {
 			continue
 		}
-		if _, ok := seen[p]; !ok {
-			if err := idx.Store.DeleteFile(idx.Checkout, p); err != nil {
-				return err
+		if !dropAll {
+			if _, ok := seen[p]; ok {
+				continue
 			}
-			idx.progress.FilesRemoved++
 		}
+		if err := idx.Store.DeleteFile(checkout, p); err != nil {
+			return err
+		}
+		idx.progress.FilesRemoved++
 	}
 	return nil
 }
