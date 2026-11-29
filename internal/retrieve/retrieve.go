@@ -86,9 +86,6 @@ func (e *Engine) search(ctx context.Context, embedder embed.Embedder, opts Optio
 		if fr.AnyTerm {
 			rank = anyTermRank
 		}
-		if _, ok := rank[fr.RecordID]; ok {
-			continue
-		}
 		rank[fr.RecordID] = keywordHit{rank: i + 1, snippet: fr.Snippet}
 	}
 
@@ -112,9 +109,6 @@ func (e *Engine) search(ctx context.Context, embedder embed.Embedder, opts Optio
 			return nil, nil, err
 		}
 		for i, row := range ranked {
-			if _, ok := vectorHit[row.RecordID]; ok {
-				continue
-			}
 			// Keep the original rank index. A weak vector-only hit is omitted
 			// rather than compacted, so later hits keep the rank they earned.
 			if _, inFTS := ftsRank[row.RecordID]; !inFTS && row.Score < vectorOnlyMinCosine {
@@ -129,9 +123,11 @@ func (e *Engine) search(ctx context.Context, embedder embed.Embedder, opts Optio
 
 	var code []store.CodeHit
 	if withCode && len(qEmb) > 0 && e.Checkout != "" {
-		code, err = e.Repo.RankFileVectors(e.Checkout, qEmb, e.QueryModel, opts.TopK)
-		if err != nil {
-			return nil, nil, err
+		codeHits, codeErr := e.Repo.RankFileVectors(e.Checkout, qEmb, e.QueryModel, opts.TopK)
+		if codeErr != nil {
+			fmt.Fprintf(os.Stderr, "search code: %v\n", codeErr)
+		} else {
+			code = codeHits
 		}
 	}
 
@@ -207,7 +203,10 @@ func overlayWins(candidate, existing Result) bool {
 	if cp != ep {
 		return cp > ep
 	}
-	return candidate.Score > existing.Score
+	if candidate.Score != existing.Score {
+		return candidate.Score > existing.Score
+	}
+	return candidate.Record.ID < existing.Record.ID
 }
 
 func searchFilter(opts Options) (store.RecordFilter, error) {
@@ -246,7 +245,7 @@ func overlayKey(rec *record.Record) string {
 		return base
 	}
 	checkout := rec.Checkout
-	if canon, err := config.Canonical(checkout); err == nil && canon != "" {
+	if canon, err := config.Canonical(checkout); err == nil {
 		checkout = canon
 	}
 	return checkout + "\x00" + base
