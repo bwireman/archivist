@@ -498,6 +498,117 @@ func TestUpsertFillsIdentityWithoutRequeue(t *testing.T) {
 	}
 }
 
+func TestUpsertKeepsIdentityWhenContentChanges(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	rec := &record.Record{
+		ID: "rec_keep", Slug: "keep", Type: record.TypeDecision, Scope: record.ScopeRepo,
+		Title: "Keep", Status: record.StatusAccepted, Body: "same",
+		SourcePath: "docs/decisions/keep.md", Checkout: "/repo",
+		ProvenanceCommit: "abc", Supersedes: []string{"rec_old"},
+	}
+	if err := st.UpsertRecord(rec); err != nil {
+		t.Fatal(err)
+	}
+	next := *rec
+	next.Body = "edited"
+	next.ContentHash = ""
+	next.Checkout = ""
+	next.ProvenanceCommit = ""
+	next.Supersedes = nil
+	next.Slug = ""
+	if err := st.UpsertRecord(&next); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := st.GetRecordByID(rec.ID)
+	if err != nil || !ok {
+		t.Fatalf("get ok=%v err=%v", ok, err)
+	}
+	if got.Body != "edited" || got.Checkout != "/repo" || got.Slug != "keep" || got.ProvenanceCommit != "abc" {
+		t.Fatalf("identity %+v", got)
+	}
+	if len(got.Supersedes) != 1 || got.Supersedes[0] != "rec_old" {
+		t.Fatalf("supersedes %+v", got.Supersedes)
+	}
+	global := *got
+	global.Scope = record.ScopeGlobal
+	global.Checkout = ""
+	global.Body = "global now"
+	global.ContentHash = ""
+	if err := st.UpsertRecord(&global); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err = st.GetRecordByID(rec.ID)
+	if err != nil || got.Checkout != "" || got.Scope != record.ScopeGlobal {
+		t.Fatalf("global %+v err=%v", got, err)
+	}
+}
+
+func TestUpsertPathMatchesCheckoutAlias(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(t.TempDir(), "test.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	rec := &record.Record{
+		ID: "rec_alias", Slug: "alias", Type: record.TypeDecision, Scope: record.ScopeRepo,
+		Title: "Alias", Status: record.StatusAccepted, Body: "body",
+		SourcePath: "docs/decisions/alias.md", Checkout: real,
+	}
+	if err := st.UpsertRecord(rec); err != nil {
+		t.Fatal(err)
+	}
+	canon, err := config.Canonical(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`UPDATE records SET checkout = ? WHERE id = ?`, link, rec.ID); err != nil {
+		_ = raw.Close()
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next := *rec
+	next.Checkout = canon
+	next.Body = "edited"
+	next.ContentHash = ""
+	next.ID = ""
+	if err := st.UpsertRecord(&next); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.AllRecords()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].ID != rec.ID || rows[0].Body != "edited" || rows[0].Checkout != canon {
+		t.Fatalf("rows %+v", rows)
+	}
+	if err := st.DeleteRecordByPath(link, rec.SourcePath); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := st.GetRecordByID(rec.ID); err != nil || ok {
+		t.Fatalf("deleted ok=%v err=%v", ok, err)
+	}
+}
+
 func TestDeleteRecordDropsLinksQueueAndVector(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {

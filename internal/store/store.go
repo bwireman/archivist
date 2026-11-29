@@ -556,6 +556,13 @@ type scanner interface {
 const recordCols = `id, checkout, slug, type, scope, title, status, severity, body, source_path, tags, applies_to, supersedes, superseded_by, provenance_commit, content_hash, created_at, updated_at`
 
 func (s *Store) UpsertRecord(r *record.Record) error {
+	if r.Checkout != "" {
+		canon, err := config.Canonical(r.Checkout)
+		if err != nil {
+			return err
+		}
+		r.Checkout = canon
+	}
 	if existing, ok, err := s.GetRecordByPath(r.Checkout, r.SourcePath); err != nil {
 		return err
 	} else if ok {
@@ -574,16 +581,31 @@ func (s *Store) UpsertRecord(r *record.Record) error {
 	if err != nil {
 		return err
 	}
-	if found && stored.ContentHash == r.ContentHash && stored.SourcePath == r.SourcePath {
+	if found {
 		// Content hash omits checkout, slug, supersedes, superseded_by, and
-		// provenance. Fill those when the caller set them. An empty incoming
-		// value does not clear a stored one: Remember rebuilds the record
-		// without provenance. Embed text did not change, so the vector and
-		// queue stay.
-		if err := s.fillRecordIdentity(stored, r); err != nil {
-			return err
+		// provenance. An empty incoming value does not clear a stored one.
+		// Remember rebuilds the record without provenance. Global and dev
+		// scopes have no checkout, so an empty checkout there is stored.
+		keepCheckout := r.Scope != record.ScopeGlobal && r.Scope != record.ScopeDev
+		if r.Checkout == "" && keepCheckout {
+			r.Checkout = stored.Checkout
 		}
-		return s.requeueIfGiveup(r.ID, r.ContentHash)
+		if r.Slug == "" {
+			r.Slug = stored.Slug
+		}
+		if r.ProvenanceCommit == "" {
+			r.ProvenanceCommit = stored.ProvenanceCommit
+		}
+		if r.SupersededBy == "" {
+			r.SupersededBy = stored.SupersededBy
+		}
+		if len(r.Supersedes) == 0 {
+			r.Supersedes = stored.Supersedes
+		}
+	}
+	if found && stored.ContentHash == r.ContentHash && stored.SourcePath == r.SourcePath {
+		// Embed text did not change, so the vector and queue stay.
+		return s.fillRecordIdentity(stored, r)
 	}
 	embedChanged := found && stored.EmbedText() != r.EmbedText()
 
@@ -665,7 +687,7 @@ func (s *Store) fillRecordIdentity(stored, next *record.Record) error {
 	supersededBy := stored.SupersededBy
 	prov := stored.ProvenanceCommit
 	changed := false
-	if next.Checkout != "" && (stored.Checkout == "" || !config.SameCheckout(next.Checkout, stored.Checkout)) {
+	if next.Checkout != "" && next.Checkout != stored.Checkout {
 		checkout = next.Checkout
 		changed = true
 	}
@@ -840,7 +862,32 @@ func (s *Store) recordsBySlug(slug string) ([]*record.Record, error) {
 }
 
 func (s *Store) GetRecordByPath(checkout, path string) (*record.Record, bool, error) {
-	return s.oneRecord(`SELECT `+recordCols+` FROM records WHERE checkout = ? AND source_path = ?`, checkout, path)
+	if checkout == "" {
+		return s.oneRecord(`SELECT `+recordCols+` FROM records WHERE checkout = '' AND source_path = ?`, path)
+	}
+	rows, err := s.db.Query(`SELECT `+recordCols+` FROM records WHERE source_path = ? AND checkout != ''`, path)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	recs, err := collectRecords(rows)
+	if err != nil {
+		return nil, false, err
+	}
+	var matched []*record.Record
+	for _, rec := range recs {
+		if rec.Checkout == checkout || config.SameCheckout(rec.Checkout, checkout) {
+			matched = append(matched, rec)
+		}
+	}
+	switch len(matched) {
+	case 0:
+		return nil, false, nil
+	case 1:
+		return matched[0], true, nil
+	default:
+		return nil, false, fmt.Errorf("source path %q matches %d records", path, len(matched))
+	}
 }
 
 func collectRecords(rows *sql.Rows) ([]*record.Record, error) {
@@ -904,7 +951,7 @@ WHERE from_id = ? OR to_id = ?`, rec.ID, rec.ID); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.Exec(`DELETE FROM records WHERE checkout = ? AND source_path = ?`, checkout, path); err != nil {
+	if _, err := tx.Exec(`DELETE FROM records WHERE id = ?`, rec.ID); err != nil {
 		return err
 	}
 	return tx.Commit()
