@@ -16,16 +16,17 @@ case "$work/" in
   exit 1
   ;;
 esac
-dest="$work/project"
-origin="$work/origin.git"
-home_dir="$work/home"
+arm_root=$(efficacy_root)
+dest="$arm_root/project"
+origin="$arm_root/origin.git"
+home_dir="$arm_root/home"
 
 usage() {
   cat <<'EOF'
 Usage: efficacy-fixture.sh [--prepare with|feature|plan|control] [snapshot]
 
 With no flags, replay the checkout at the last manifest commit and push main.
---prepare with     checkout pre-transfer, install an empty archive
+--prepare with     replay main and install an empty archive
 --prepare feature  restore snapshot onto main and drop plan-changes
 --prepare plan     restore snapshot onto main and install the unattended skill
 --prepare control  replay main with no archive and .archivist-disabled
@@ -109,8 +110,10 @@ replay() {
 }
 
 write_prepared() {
-  mkdir -p "$(efficacy_work)"
-  git -C "$dest" rev-parse HEAD >"$(efficacy_prepared_commit)"
+  local mark
+  mark=$(efficacy_prepared_commit)
+  mkdir -p "$(dirname "$mark")"
+  git -C "$dest" rev-parse HEAD >"$mark"
 }
 
 # Point the checkout at this work dir's shim. Does not wipe the home database.
@@ -217,19 +220,14 @@ control)
   replay
   # Subagents inherit PATH, so this is what stops a bare `archivist` call.
   : >"$dest/.archivist-disabled"
-  # Replay does not touch fixture HOME. The previous arm's log would be scored as control.
+  # Replay does not touch fixture HOME. The previous arm's log and db would be scored as control.
   rm -f "$(efficacy_commands_log)"
+  archive_db=$(efficacy_archive_db)
+  rm -f "$archive_db" "$archive_db-wal" "$archive_db-shm"
   write_prepared
   ;;
 with)
   replay
-  pre=$(git -C "$dest" log --format=%H --fixed-strings --grep='restate the README transfer section' -n 1)
-  if [ -z "$pre" ]; then
-    echo "efficacy-fixture.sh: pre-transfer commit not found" >&2
-    exit 1
-  fi
-  git -C "$dest" checkout -B pre-transfer "$pre" >/dev/null
-  git -C "$dest" push -u origin pre-transfer >/dev/null
   install_shim
   "$dest/bin/archivist" --path "$dest" init
   set_embed

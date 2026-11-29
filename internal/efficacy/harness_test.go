@@ -210,6 +210,75 @@ func TestGateSnapshot(t *testing.T) {
 	}
 }
 
+func TestWipeArmRemovesOnlyThatTree(t *testing.T) {
+	root := repoRoot(t)
+	work := t.TempDir()
+	kept := filepath.Join(work, "arms", "with", "project", "secret.txt")
+	gone := filepath.Join(work, "arms", "seed", "project", "secret.txt")
+	for _, path := range []string{kept, gone, filepath.Join(work, "project", "secret.txt")} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := `set -euo pipefail
+source "$1/scripts/efficacy-paths.sh"
+wipe_arm
+`
+	cmd := exec.Command("bash", "-c", script, "bash", root)
+	cmd.Env = append(os.Environ(), "EFFICACY_WORK="+work, "EFFICACY_ARM=seed")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if _, err := os.Stat(gone); !os.IsNotExist(err) {
+		t.Fatalf("seed tree still present: %v", err)
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Fatal(err)
+	}
+	cmd = exec.Command("bash", "-c", script, "bash", root)
+	cmd.Env = append(os.Environ(), "EFFICACY_WORK="+work)
+	if err := cmd.Run(); err == nil {
+		t.Fatal("wipe without an arm should fail")
+	}
+	if _, err := os.Stat(filepath.Join(work, "project", "secret.txt")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestArmRootsAreSeparate(t *testing.T) {
+	root := repoRoot(t)
+	work := t.TempDir()
+	for _, arm := range []string{"with", "control"} {
+		if err := os.MkdirAll(filepath.Join(work, "arms", arm, "project"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := `set -euo pipefail
+source "$1/scripts/efficacy-paths.sh"
+printf '%s %s\n' "$(efficacy_project)" "$(efficacy_home)"
+`
+	var projects []string
+	for _, arm := range []string{"with", "control"} {
+		cmd := exec.Command("bash", "-c", script, "bash", root)
+		cmd.Env = append(os.Environ(), "EFFICACY_WORK="+work, "EFFICACY_ARM="+arm)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		fields := strings.Fields(strings.TrimSpace(string(out)))
+		if len(fields) != 2 || !strings.Contains(fields[0], "/arms/"+arm+"/") || !strings.Contains(fields[1], "/arms/"+arm+"/") {
+			t.Fatalf("%s: %s", arm, out)
+		}
+		projects = append(projects, fields[0])
+	}
+	if projects[0] == projects[1] {
+		t.Fatalf("arms share %s", projects[0])
+	}
+}
+
 func TestPrepareControlClearsCommandLog(t *testing.T) {
 	root := repoRoot(t)
 	work := t.TempDir()
@@ -235,9 +304,44 @@ func TestPrepareControlClearsCommandLog(t *testing.T) {
 	if err := os.WriteFile(logPath, []byte("{\"source\":\"cli\",\"command\":\"archivist search\"}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	db := filepath.Join(work, "home", "home", ".archivist", "archive.db")
+	if err := os.MkdirAll(filepath.Dir(db), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(db, []byte("leftover"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	prepare()
 	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
 		t.Fatalf("commands.log still present: %v", err)
+	}
+	if _, err := os.Stat(db); !os.IsNotExist(err) {
+		t.Fatalf("archive.db still present: %v", err)
+	}
+}
+
+func TestPendingPlanNamesOnlyExactStatus(t *testing.T) {
+	root := repoRoot(t)
+	work := t.TempDir()
+	plans := filepath.Join(work, "plans")
+	if err := os.MkdirAll(plans, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "Status: accepted\n\n- Phase status lines now use `Status: pending`.\n\nStatus: pending\n"
+	if err := os.WriteFile(filepath.Join(plans, "note.md"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stale := "Status: accepted\n\n### Phase 1: transfer package (done)\n"
+	if err := os.WriteFile(filepath.Join(plans, "old.md"), []byte(stale), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-c", `set -euo pipefail; source "$1/scripts/efficacy-paths.sh"; efficacy_pending_plans "$2"`, "bash", root, plans)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(out)) != "note.md" {
+		t.Fatalf("got %q", out)
 	}
 }
 

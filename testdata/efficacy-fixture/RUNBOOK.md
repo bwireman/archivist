@@ -2,7 +2,7 @@
 
 Tracked procedure. The missing `.archivist/plans/efficacy-crud-fixture.md` does not apply. Arms run from `scripts/efficacy-run.sh` through the `agent` CLI. This file is the gate list.
 
-Arms are serial. One checkout: `$EFFICACY_WORK/project` (default `~/.cache/archivist-efficacy/project`).
+Arms are separate trees. Each arm is `$EFFICACY_WORK/arms/<arm>/project` with its own git remote, its own home, and its own `agent create-chat` id. They all replay the same manifest commit. Seed, with, and plan run `archivist init` before the agent. Control does not. After that arm is scored, its tree is deleted. With and plan start only when the seed snapshot passes `TestGoldenFactsOnDB`, including `notebook-transfer` on an accepted rule or decision.
 
 ## One command
 
@@ -41,5 +41,5 @@ Seed, with, and plan fail unless `commands.log` has `source` `cli` and not `mcp`
 - Launch `agent` with this repo as `--workspace` (loads this checkout's MCP)
 - Leave `~/.cursor/mcp.json` servers off the fixture `mcp-disabled.json`
 - Sandbox `./bin/archivist` (fixture HOME is outside the workspace)
-- Score after the next `--prepare` (one checkout)
+- Score one arm's tree from another arm's home
 - Skip `efficacy-gate.sh launch`

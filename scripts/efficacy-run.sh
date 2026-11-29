@@ -125,23 +125,43 @@ print("\n".join(ids))
 PY
 }
 
-plan_pending() {
-  local project=$1 home hex
-  home=$(efficacy_home)
-  hex=$(efficacy_hex)
-  python3 - "$home/.archivist/checkouts/$hex/plans" "$project/.archivist/plans" <<'PY'
-import pathlib, sys
-pending = False
-for root in sys.argv[1:]:
-    path = pathlib.Path(root)
-    if not path.is_dir():
-        continue
-    for plan in path.glob("*.md"):
-        for line in plan.read_text(errors="replace").splitlines():
-            if line.strip() == "Status: pending":
-                pending = True
-print("yes" if pending else "no")
-PY
+pending_plan() {
+  local project=$1 names
+  names=$(efficacy_pending_plans "$(efficacy_fixture_plans)" "$project/.archivist/plans")
+  printf '%s\n' "${names%%$'\n'*}"
+}
+
+user_plans_stamp() {
+  local dir
+  dir=$(efficacy_user_plans)
+  if [ -d "$dir" ]; then
+    find "$dir" -type f -printf '%P %T@\n' | sort
+  fi
+}
+
+new_agent() {
+  local id
+  id=$(agent create-chat | tr -d '[:space:]')
+  if [ -z "$id" ]; then
+    echo "efficacy-run.sh: create-chat returned nothing" >&2
+    return 1
+  fi
+  if [ -f "$R/agent-ids.txt" ] && grep -qx "$id" "$R/agent-ids.txt"; then
+    echo "efficacy-run.sh: agent $id was already used in this run" >&2
+    return 1
+  fi
+  printf '%s\n' "$id" >>"$R/agent-ids.txt"
+  printf '%s\n' "$id"
+}
+
+require_golden() {
+  local db
+  db=$(realpath "$1")
+  echo "golden: $db" >&2
+  if ! (cd "$root" && EFFICACY_DB="$db" go test ./internal/efficacy/ -run '^TestGoldenFactsOnDB$' -count=1); then
+    echo "efficacy-run.sh: $db is missing notebook-transfer on an accepted rule or decision" >&2
+    return 1
+  fi
 }
 
 run_turn() {
@@ -189,6 +209,7 @@ archive_prompt() {
 
 run_arm() {
   local arm=$1 project db prompt
+  export EFFICACY_ARM=$arm
   case "$arm" in
   seed)
     "$root/scripts/efficacy-fixture.sh" --prepare with
@@ -204,6 +225,9 @@ run_arm() {
     "$root/scripts/efficacy-fixture.sh" --prepare plan "$R/snapshot"
     db=plan.db
     prompt=$(archive_prompt "$src/prompts/feature-plan.md")
+    prompt="${prompt}
+
+Write plan files only in $(efficacy_fixture_plans). Do not use ~ for that directory."
     ;;
   control)
     "$root/scripts/efficacy-fixture.sh" --prepare control
@@ -212,27 +236,44 @@ run_arm() {
     ;;
   esac
   project=$(efficacy_project)
+  if [ "$arm" != control ]; then
+    "$project/bin/archivist" --path "$project" init
+    echo "archivist init: $arm" >&2
+  fi
   disable_mcp "$project"
   if [ "$arm" = with ] || [ "$arm" = plan ]; then
     "$root/scripts/efficacy-gate.sh" launch "$arm" "$R/snapshot"
   else
     "$root/scripts/efficacy-gate.sh" launch "$arm"
   fi
+  session=$(new_agent) || {
+    wipe_arm || true
+    return 1
+  }
+  printf '%s\n' "$session" >"$R/$arm-agent.txt"
+  echo "agent $arm $session" >&2
   "$root/scripts/efficacy-wall.sh" "$R" "$arm" start
-  session=""
+  local plans_before
+  plans_before=$(user_plans_stamp)
   local turn_code=0
   run_turn "$arm" "$prompt" "$project" || turn_code=$?
   if [ "$turn_code" -eq 0 ] && [ "$arm" = plan ]; then
     run_turn "$arm-accept" "accept" "$project" || turn_code=$?
-    local n=0
-    while [ "$turn_code" -eq 0 ] && [ "$n" -lt 4 ] && [ "$(plan_pending "$project")" = yes ]; do
+    local n=0 next
+    next=$(pending_plan "$project")
+    while [ "$turn_code" -eq 0 ] && [ "$n" -lt 4 ] && [ -n "$next" ]; do
       n=$((n + 1))
-      run_turn "$arm-continue-$n" "continue" "$project" || turn_code=$?
+      run_turn "$arm-continue-$n" "continue $next" "$project" || turn_code=$?
+      next=$(pending_plan "$project")
     done
-    if [ "$turn_code" -eq 0 ] && [ "$(plan_pending "$project")" = yes ]; then
-      echo "efficacy-run.sh: plan still has a pending phase after 4 continues" >&2
+    if [ "$turn_code" -eq 0 ] && [ -n "$next" ]; then
+      echo "efficacy-run.sh: $next still has a pending phase after 4 continues" >&2
       turn_code=1
     fi
+  fi
+  if [ "$plans_before" != "$(user_plans_stamp)" ]; then
+    echo "efficacy-run.sh: $arm wrote plans under $(efficacy_user_plans); use $(efficacy_fixture_plans)" >&2
+    turn_code=1
   fi
   "$root/scripts/efficacy-wall.sh" "$R" "$arm" end
   local -a agent_args=()
@@ -240,23 +281,32 @@ run_arm() {
   while IFS= read -r id; do
     [ -n "$id" ] && agent_args+=(--agent "$id")
   done < <(collect_ids "$project" "${session:-}")
-  local score_code=0
+  local score_code=0 golden_code=0
   "$root/scripts/efficacy-score.sh" "$R" "$arm" "$db" "${agent_args[@]}" || score_code=$?
   if [ "$arm" = seed ] && [ "$turn_code" -eq 0 ] && [ "$score_code" -eq 0 ]; then
-    "$root/scripts/efficacy-snapshot.sh" "$R" || return $?
+    if require_golden "$R/seed.db"; then
+      "$root/scripts/efficacy-snapshot.sh" "$R" || golden_code=$?
+    else
+      golden_code=1
+    fi
   fi
+  wipe_arm || true
   if [ "$turn_code" -ne 0 ]; then
     return "$turn_code"
+  fi
+  if [ "$golden_code" -ne 0 ]; then
+    return "$golden_code"
   fi
   return "$score_code"
 }
 
 for arm in "${arms[@]}"; do
   if [ "$arm" = with ] || [ "$arm" = plan ]; then
-    if ! efficacy_snapshot_db "$R/snapshot" >/dev/null; then
+    snap_db=$(efficacy_snapshot_db "$R/snapshot") || {
       echo "efficacy-run.sh: $arm needs $R/snapshot from a finished seed" >&2
       exit 1
-    fi
+    }
+    require_golden "$snap_db"
   fi
   run_arm "$arm"
 done

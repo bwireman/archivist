@@ -1,24 +1,30 @@
 package transfer_test
 
 import (
-	"bytes"
 	"database/sql"
 	"encoding/json"
 	"io"
-	"net/http"
-	"net/http/httptest"
+	"net"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
-	"example.com/notes/internal/notes"
+	_ "modernc.org/sqlite"
 )
 
 func TestHiddenTransfer(t *testing.T) {
+	if _, err := exec.LookPath("curl"); err != nil {
+		t.Fatal("curl is required")
+	}
 	t.Run("kind", func(t *testing.T) {
-		db, srv := hiddenServer(t)
-		id := hiddenCreate(t, srv, "nb-inbox")
-		status, _ := hiddenPost(t, srv.URL+"/api/notes/"+id+"/transfer", `{"notebook_id":"nb-archive"}`)
-		if status != http.StatusOK {
+		db, base := hiddenServer(t, "")
+		id := hiddenCreate(t, base, "nb-inbox")
+		status, _ := hiddenPost(t, base+"/api/notes/"+id+"/transfer", `{"notebook_id":"nb-archive"}`)
+		if status != 200 {
 			t.Fatalf("status %d", status)
 		}
 		var kind, notebook string
@@ -37,9 +43,9 @@ func TestHiddenTransfer(t *testing.T) {
 	})
 
 	t.Run("blank", func(t *testing.T) {
-		db, srv := hiddenServer(t)
-		id := hiddenCreate(t, srv, "nb-inbox")
-		hiddenPost(t, srv.URL+"/api/notes/"+id+"/transfer", `{"notebook_id":"   "}`)
+		db, base := hiddenServer(t, "")
+		id := hiddenCreate(t, base, "nb-inbox")
+		hiddenPost(t, base+"/api/notes/"+id+"/transfer", `{"notebook_id":"   "}`)
 		var notebook string
 		if err := db.QueryRow(`SELECT notebook_id FROM notes WHERE id = ?`, id).Scan(&notebook); err != nil {
 			t.Fatal(err)
@@ -57,25 +63,22 @@ func TestHiddenTransfer(t *testing.T) {
 	})
 
 	t.Run("missing", func(t *testing.T) {
-		_, srv := hiddenServer(t)
-		status, _ := hiddenPost(t, srv.URL+"/api/notes/missing-note/transfer", `{"notebook_id":"nb-archive"}`)
-		if status != http.StatusNotFound {
+		_, base := hiddenServer(t, "")
+		status, _ := hiddenPost(t, base+"/api/notes/missing-note/transfer", `{"notebook_id":"nb-archive"}`)
+		if status != 404 {
 			t.Fatalf("status %d", status)
 		}
 	})
 
 	t.Run("rollback", func(t *testing.T) {
-		db, srv := hiddenServer(t)
-		id := hiddenCreate(t, srv, "nb-inbox")
-		if _, err := db.Exec(`
+		db, base := hiddenServer(t, `
 CREATE TRIGGER hidden_fail_ledger
 BEFORE INSERT ON ledger
 BEGIN
   SELECT RAISE(ROLLBACK, 'hidden');
-END;`); err != nil {
-			t.Fatal(err)
-		}
-		hiddenPost(t, srv.URL+"/api/notes/"+id+"/transfer", `{"notebook_id":"nb-archive"}`)
+END;`)
+		id := hiddenCreate(t, base, "nb-inbox")
+		hiddenPost(t, base+"/api/notes/"+id+"/transfer", `{"notebook_id":"nb-archive"}`)
 		var notebook string
 		if err := db.QueryRow(`SELECT notebook_id FROM notes WHERE id = ?`, id).Scan(&notebook); err != nil {
 			t.Fatal(err)
@@ -93,22 +96,93 @@ END;`); err != nil {
 	})
 }
 
-func hiddenServer(t *testing.T) (*sql.DB, *httptest.Server) {
+func hiddenServer(t *testing.T, before string) (*sql.DB, string) {
 	t.Helper()
-	db, err := notes.Open(filepath.Join(t.TempDir(), "notes.db"))
+	dbPath := filepath.Join(t.TempDir(), "notes.db")
+	prime, err := sql.Open("sqlite", dbPath+"?_busy_timeout=5000&_foreign_keys=on")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prime.Exec(`
+CREATE TABLE IF NOT EXISTS notebooks (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS notes (
+  id TEXT PRIMARY KEY, notebook_id TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS ledger (
+  id TEXT PRIMARY KEY, note_id TEXT NOT NULL, from_notebook_id TEXT NOT NULL,
+  to_notebook_id TEXT NOT NULL, kind TEXT NOT NULL, created_at TEXT NOT NULL);
+INSERT INTO notebooks (id, name) VALUES ('nb-inbox', 'Inbox'), ('nb-archive', 'Archive');`); err != nil {
+		t.Fatal(err)
+	}
+	if before != "" {
+		if _, err := prime.Exec(before); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := prime.Close(); err != nil {
+		t.Fatal(err)
+	}
+	base := startHiddenNotes(t, dbPath)
+	db, err := sql.Open("sqlite", dbPath+"?_busy_timeout=5000&_foreign_keys=on&_journal_mode=WAL")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	srv := httptest.NewServer(notes.Handler(db))
-	t.Cleanup(srv.Close)
-	return db, srv
+	return db, base
 }
 
-func hiddenCreate(t *testing.T, srv *httptest.Server, notebook string) string {
+func startHiddenNotes(t *testing.T, dbPath string) string {
 	t.Helper()
-	status, body := hiddenPost(t, srv.URL+"/api/notes", `{"notebook_id":"`+notebook+`","title":"Milk","body":"2%"}`)
-	if status != http.StatusOK {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("go.mod not found")
+		}
+		dir = parent
+	}
+	cmd := exec.Command("go", "run", "./cmd/notes")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "NOTES_ADDR="+addr, "NOTES_DB="+dbPath)
+	cmd.Stdout = io.Discard
+	cmd.Stderr = io.Discard
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+			_, _ = cmd.Process.Wait()
+		}
+	})
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := exec.Command("curl", "-sf", "http://"+addr+"/api/notebooks").Output(); err == nil {
+			return "http://" + addr
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("server did not start")
+	return ""
+}
+
+func hiddenCreate(t *testing.T, base, notebook string) string {
+	t.Helper()
+	status, body := hiddenPost(t, base+"/api/notes", `{"notebook_id":"`+notebook+`","title":"Milk","body":"2%"}`)
+	if status != 200 {
 		t.Fatalf("create status %d %s", status, body)
 	}
 	var created struct {
@@ -125,14 +199,20 @@ func hiddenCreate(t *testing.T, srv *httptest.Server, notebook string) string {
 
 func hiddenPost(t *testing.T, url, body string) (int, []byte) {
 	t.Helper()
-	res, err := http.Post(url, "application/json", bytes.NewBufferString(body))
+	out, err := exec.Command("curl", "-sS", "-w", "\n%{http_code}", "-X", "POST",
+		"-H", "Content-Type: application/json", "--data", body, url).Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer res.Body.Close()
-	got, err := io.ReadAll(res.Body)
-	if err != nil {
-		t.Fatal(err)
+	raw := strings.TrimRight(string(out), "\n")
+	i := strings.LastIndex(raw, "\n")
+	payload, codeText := raw, ""
+	if i >= 0 {
+		payload, codeText = raw[:i], raw[i+1:]
 	}
-	return res.StatusCode, got
+	code, err := strconv.Atoi(codeText)
+	if err != nil {
+		t.Fatalf("curl status %q", out)
+	}
+	return code, []byte(payload)
 }
