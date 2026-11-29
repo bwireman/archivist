@@ -28,10 +28,11 @@ const (
 )
 
 type Options struct {
-	TopK   int
-	Type   record.Type
-	Status record.Status
-	Query  string
+	TopK      int
+	Type      record.Type
+	Status    record.Status
+	Query     string
+	Checkouts []string
 }
 
 type Result struct {
@@ -229,7 +230,7 @@ func overlayWins(candidate, existing Result) bool {
 }
 
 func searchFilter(opts Options) (store.RecordFilter, error) {
-	f := store.RecordFilter{Type: opts.Type}
+	f := store.RecordFilter{Type: opts.Type, Checkouts: opts.Checkouts}
 	if opts.Status == "" {
 		f.ExcludeRetired = true
 		return f, nil

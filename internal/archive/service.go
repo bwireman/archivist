@@ -68,8 +68,6 @@ func (s *Service) Remember(rec *record.Record, archiveRoot string) (string, erro
 	return rec.ID, nil
 }
 
-// contextStore is the one open database. Scope and archiveRoot choose the
-// checkout column, which Remember sets before this runs.
 func (s *Service) contextStore(scope record.Scope, archiveRoot string) (*store.Store, error) {
 	if s.DB == nil {
 		return nil, store.NeedsInit(config.HomeStorePath(), os.ErrNotExist)
@@ -136,7 +134,7 @@ func (s *Service) Retire(id, supersededBy string) error {
 	})
 }
 
-// Origin says which database satisfied a lookup.
+// Origin says whether the record's checkout is this process checkout.
 type Origin string
 
 const (
@@ -149,7 +147,6 @@ func (s *Service) Get(idOrSlug string) (*record.Record, error) {
 	return rec, err
 }
 
-// Lookup finds a record in the open database.
 func (s *Service) Lookup(idOrSlug string) (*record.Record, Origin, error) {
 	rec, _, ok, err := s.findPrimary(idOrSlug)
 	if err != nil {

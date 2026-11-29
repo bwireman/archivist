@@ -3,6 +3,7 @@ package retrieve_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -138,6 +139,37 @@ func TestRepoLinkSkipsOtherCheckouts(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := retrieve.Follow(context.Background(), &retrieve.Engine{Repo: db, Checkout: primary}, nil, retrieve.Options{Query: "remote", TopK: 5}, []retrieve.Result{
+		{Record: &record.Record{ID: "rec_local"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || len(got[0].Hits) != 1 || got[0].Hits[0].ID != "rec_peer" {
+		t.Fatalf("hits %#v", got)
+	}
+}
+
+func TestRepoLinkRanksInsideTargetCheckout(t *testing.T) {
+	primary := t.TempDir()
+	peer := t.TempDir()
+	primaryCanon, err := config.Canonical(primary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peerCanon, err := config.Canonical(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := openFollowDB(t)
+	seedFollow(t, db, "rec_local", "local topic", primaryCanon)
+	seedFollow(t, db, "rec_peer", "remote topic", peerCanon)
+	for i := range 3 {
+		seedFollow(t, db, fmt.Sprintf("rec_noise_%d", i), "remote topic", primaryCanon)
+	}
+	if err := db.InsertLink(primary, store.Link{Kind: store.LinkRepo, FromID: "rec_local", ToRoot: peer}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := retrieve.Follow(context.Background(), &retrieve.Engine{Repo: db, Checkout: primary}, nil, retrieve.Options{Query: "remote", TopK: 1}, []retrieve.Result{
 		{Record: &record.Record{ID: "rec_local"}},
 	})
 	if err != nil {

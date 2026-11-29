@@ -1199,10 +1199,11 @@ type RecordFilter struct {
 	Scope          record.Scope
 	Status         record.Status
 	ExcludeRetired bool
+	Checkouts      []string
 }
 
 func (f RecordFilter) constrains() bool {
-	return f.Type != "" || f.Scope != "" || f.Status != "" || f.ExcludeRetired
+	return f.Type != "" || f.Scope != "" || f.Status != "" || f.ExcludeRetired || len(f.Checkouts) > 0
 }
 
 func embeddingSelect(filter RecordFilter, model string, dim int) (string, []any) {
@@ -1230,6 +1231,12 @@ func appendRecordFilter(q string, args []any, filter RecordFilter) (string, []an
 	if filter.Scope != "" {
 		q += ` AND r.scope = ?`
 		args = append(args, string(filter.Scope))
+	}
+	if len(filter.Checkouts) > 0 {
+		q += ` AND r.checkout IN (` + placeholders(len(filter.Checkouts)) + `)`
+		for _, checkout := range filter.Checkouts {
+			args = append(args, checkout)
+		}
 	}
 	if filter.Status != "" {
 		q += ` AND r.status = ?`

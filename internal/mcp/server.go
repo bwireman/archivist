@@ -612,12 +612,11 @@ func (s *Server) toolIndex(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	repoPath := config.StorePath(checkout)
-	repo, err := store.OpenExisting(repoPath)
+	repo, done, err := s.writableStore()
 	if err != nil {
-		return mcp.NewToolResultError(store.NeedsInit(repoPath, err).Error()), nil
+		return mcp.NewToolResultError(err.Error()), nil
 	}
-	defer repo.Close()
+	defer done()
 	progress, err := (&index.Indexer{
 		RepoRoot: checkout,
 		Checkout: checkout,

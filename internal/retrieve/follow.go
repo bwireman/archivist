@@ -108,15 +108,6 @@ func Follow(ctx context.Context, e *Engine, embedder embed.Embedder, opts Option
 	return out, nil
 }
 
-// RepoEngine is the search engine for one linked checkout.
-func RepoEngine(parent *Engine, db *store.Store) *Engine {
-	model := ""
-	if parent != nil {
-		model = parent.QueryModel
-	}
-	return &Engine{Repo: db, QueryModel: model}
-}
-
 // LinksForRecord lists record and repo edges whose from_id is rec.
 // Pins are omitted. Repo edges do not run a search.
 func LinksForRecord(repo *store.Store, rec *record.Record) ([]GetLink, error) {
@@ -190,26 +181,28 @@ func searchRepoLink(ctx context.Context, parent *Engine, embedder embed.Embedder
 		cache[edge.ToRoot] = link
 		return link
 	}
-	hits, err := RepoEngine(parent, parent.Repo).Search(ctx, embedder, opts)
-	if err != nil {
-		link.Missing = err.Error()
-		cache[edge.ToRoot] = link
-		return link
-	}
 	target, err := config.Canonical(edge.ToRoot)
 	if err != nil {
 		link.Missing = err.Error()
 		cache[edge.ToRoot] = link
 		return link
 	}
-	// The home database holds every checkout. A repo edge keeps only the
-	// target checkout. An empty checkout is global or dev.
+	// Rank inside the target checkout. A later filter would drop that
+	// checkout when other checkouts already filled TopK.
+	scoped := opts
+	scoped.Checkouts = config.CheckoutAliases(target)
+	if len(scoped.Checkouts) == 0 {
+		scoped.Checkouts = []string{target}
+	}
+	hits, err := parent.Search(ctx, embedder, scoped)
+	if err != nil {
+		link.Missing = err.Error()
+		cache[edge.ToRoot] = link
+		return link
+	}
 	kept := hits[:0]
 	for _, hit := range hits {
-		if hit.Record == nil {
-			continue
-		}
-		if hit.Record.Checkout == "" || !config.SameCheckout(hit.Record.Checkout, target) {
+		if hit.Record == nil || hit.Record.Checkout == "" || !config.SameCheckout(hit.Record.Checkout, target) {
 			continue
 		}
 		kept = append(kept, hit)
@@ -232,9 +225,6 @@ func getRecordLink(edge store.Link, db *store.Store) GetLink {
 }
 
 func recordIn(db *store.Store, id string) (*record.Record, error) {
-	if db == nil {
-		return nil, fmt.Errorf("record links: record %s not found", id)
-	}
 	rec, ok, err := db.GetRecordByID(id)
 	if err != nil {
 		return nil, err
