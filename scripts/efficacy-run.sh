@@ -37,23 +37,36 @@ fi
 R=$(realpath "$run_dir")
 
 disable_mcp() {
-  local project=$1 names name
-  if [ ! -f "$HOME/.cursor/mcp.json" ]; then
-    return 0
-  fi
-  names=$(python3 - "$HOME/.cursor/mcp.json" <<'PY'
-import json, sys
-cfg = json.load(open(sys.argv[1]))
-servers = cfg.get("mcpServers") or {}
-if isinstance(servers, dict):
-    for name in servers:
-        print(name)
+  local project=$1 slug
+  slug=$(efficacy_agent_slug "$project")
+  python3 - "$HOME/.cursor/mcp.json" "$HOME/.cursor/projects/$slug/mcp-disabled.json" <<'PY'
+import json, os, sys
+user, dest = sys.argv[1:]
+want = []
+if os.path.isfile(user):
+    cfg = json.load(open(user))
+    servers = cfg.get("mcpServers") or {}
+    if isinstance(servers, dict):
+        want = list(servers)
+have = []
+if os.path.isfile(dest):
+    try:
+        raw = json.load(open(dest))
+    except ValueError:
+        raw = []
+    if isinstance(raw, list):
+        have = [x for x in raw if isinstance(x, str)]
+names = list(have)
+for name in want:
+    if name not in names:
+        names.append(name)
+if not names:
+    sys.exit(0)
+os.makedirs(os.path.dirname(dest), exist_ok=True)
+with open(dest, "w") as f:
+    json.dump(names, f)
+    f.write("\n")
 PY
-)
-  while IFS= read -r name; do
-    [ -n "$name" ] || continue
-    (cd "$project" && agent mcp disable "$name")
-  done <<<"$names"
 }
 
 session_of() {
@@ -90,17 +103,17 @@ PY
 }
 
 collect_ids() {
-  python3 - "$HOME" "$1" <<'PY'
+  local project=$1 session=$2 slug
+  slug=$(efficacy_agent_slug "$project")
+  python3 - "$HOME" "$slug" "$session" <<'PY'
 import os, pathlib, sys
-home, session = sys.argv[1], sys.argv[2]
+home, slug, session = sys.argv[1:]
 ids = []
 if session:
     ids.append(session)
-root = pathlib.Path(home) / ".cursor" / "projects"
+root = pathlib.Path(home) / ".cursor" / "projects" / slug
 if session and root.is_dir():
-    for dirpath, dirnames, filenames in os.walk(root):
-        if "mcps" in dirnames:
-            dirnames.remove("mcps")
+    for dirpath, _, filenames in os.walk(root):
         if session not in dirpath:
             continue
         for name in filenames:
@@ -156,16 +169,17 @@ run_turn() {
     echo "efficacy-run.sh: agent $name exited $code (see $out)" >&2
     return "$code"
   fi
+  if [ -n "${session:-}" ]; then
+    echo "session $session" >&2
+    return 0
+  fi
   local id
   id=$(session_of "$out")
   if [ -z "$id" ]; then
     echo "efficacy-run.sh: $out has no session id" >&2
     return 1
   fi
-  if [ -z "${session:-}" ]; then
-    session=$id
-    printf '%s\n' "$session" >"$R/$arm-session.txt"
-  fi
+  session=$id
   echo "session $session" >&2
 }
 
@@ -215,13 +229,17 @@ run_arm() {
       n=$((n + 1))
       run_turn "$arm-continue-$n" "continue" "$project" || turn_code=$?
     done
+    if [ "$turn_code" -eq 0 ] && [ "$(plan_pending "$project")" = yes ]; then
+      echo "efficacy-run.sh: plan still has a pending phase after 4 continues" >&2
+      turn_code=1
+    fi
   fi
   "$root/scripts/efficacy-wall.sh" "$R" "$arm" end
   local -a agent_args=()
   local id
   while IFS= read -r id; do
     [ -n "$id" ] && agent_args+=(--agent "$id")
-  done < <(collect_ids "${session:-}")
+  done < <(collect_ids "$project" "${session:-}")
   local score_code=0
   "$root/scripts/efficacy-score.sh" "$R" "$arm" "$db" "${agent_args[@]}" || score_code=$?
   if [ "$arm" = seed ] && [ "$turn_code" -eq 0 ] && [ "$score_code" -eq 0 ]; then

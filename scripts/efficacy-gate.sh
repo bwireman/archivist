@@ -38,10 +38,10 @@ launch)
   arm=${1:?arm}
   snap=${2:-}
   case "$arm" in
-  control | seed | with)
+  control | seed)
     "$root/scripts/efficacy-cli-ready.sh" "$arm"
     ;;
-  feature | plan)
+  with | feature | plan)
     "$root/scripts/efficacy-cli-ready.sh" "$arm"
     "$0" snapshot "$snap"
     ;;

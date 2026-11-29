@@ -221,8 +221,7 @@ PY
 python3 - "$R" "$arm" <<'PY'
 import pathlib, sys
 r, arm = pathlib.Path(sys.argv[1]), sys.argv[2]
-starts = [p for p in r.glob("*-wall-start.txt")
-          if p.name == f"{arm}-wall-start.txt" or (arm == "plan" and p.name.startswith("plan-resume-"))]
+starts = [p for p in r.glob("*-wall-start.txt") if p.name == f"{arm}-wall-start.txt"]
 if not starts:
     sys.exit(f"harness: missing wall-start for {arm}")
 total = 0

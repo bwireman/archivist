@@ -88,6 +88,16 @@ func cliReadyEnv(t *testing.T) (home, work, project, disabled string) {
 	return home, work, project, disabled
 }
 
+func writeShim(t *testing.T, project string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(project, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "bin", "archivist"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func writeDisabled(t *testing.T, path string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -108,12 +118,7 @@ func cliReadyCmd(t *testing.T, home, work, arm string) *exec.Cmd {
 func TestCLIReady(t *testing.T) {
 	t.Run("rejects user MCP that is not disabled", func(t *testing.T) {
 		home, work, project, _ := cliReadyEnv(t)
-		if err := os.MkdirAll(filepath.Join(project, "bin"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(project, "bin", "archivist"), []byte("#!/bin/sh\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		writeShim(t, project)
 		out, err := cliReadyCmd(t, home, work, "seed").CombinedOutput()
 		if err == nil {
 			t.Fatalf("expected fail\n%s", out)
@@ -125,12 +130,7 @@ func TestCLIReady(t *testing.T) {
 	t.Run("seed passes when user servers are disabled", func(t *testing.T) {
 		home, work, project, disabled := cliReadyEnv(t)
 		writeDisabled(t, disabled)
-		if err := os.MkdirAll(filepath.Join(project, "bin"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(project, "bin", "archivist"), []byte("#!/bin/sh\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		writeShim(t, project)
 		out, err := cliReadyCmd(t, home, work, "seed").CombinedOutput()
 		if err != nil {
 			t.Fatalf("%v\n%s", err, out)
@@ -148,12 +148,7 @@ func TestCLIReady(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(project, ".cursor", "mcp.json"), []byte("{}\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.MkdirAll(filepath.Join(project, "bin"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(project, "bin", "archivist"), []byte("#!/bin/sh\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		writeShim(t, project)
 		out, err := cliReadyCmd(t, home, work, "with").CombinedOutput()
 		if err == nil {
 			t.Fatalf("expected fail\n%s", out)
@@ -215,9 +210,10 @@ func TestGateSnapshot(t *testing.T) {
 	}
 }
 
-func TestScoreMissingReadmeIsDocsCleanupNo(t *testing.T) {
-	root := repoRoot(t)
-	work := t.TempDir()
+func preparedWork(t *testing.T) (root, work string) {
+	t.Helper()
+	root = repoRoot(t)
+	work = t.TempDir()
 	project := filepath.Join(work, "project")
 	if err := os.MkdirAll(project, 0o755); err != nil {
 		t.Fatal(err)
@@ -241,6 +237,11 @@ func TestScoreMissingReadmeIsDocsCleanupNo(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(work, "prepared-commit"), []byte(strings.TrimSpace(string(head))+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	return root, work
+}
+
+func TestScoreMissingReadmeIsDocsCleanupNo(t *testing.T) {
+	root, work := preparedWork(t)
 	run := t.TempDir()
 	if err := os.WriteFile(filepath.Join(run, "with-wall-start.txt"), []byte("1\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -260,31 +261,7 @@ func TestScoreMissingReadmeIsDocsCleanupNo(t *testing.T) {
 }
 
 func TestScoreRequiresCLI(t *testing.T) {
-	root := repoRoot(t)
-	work := t.TempDir()
-	project := filepath.Join(work, "project")
-	if err := os.MkdirAll(project, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, args := range [][]string{
-		{"git", "init", "-b", "main"},
-		{"git", "config", "user.email", "t@t"},
-		{"git", "config", "user.name", "t"},
-		{"git", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "init"},
-	} {
-		cmd := exec.Command(args[0], args[1:]...)
-		cmd.Dir = project
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("%v\n%s", err, out)
-		}
-	}
-	head, err := exec.Command("git", "-C", project, "rev-parse", "HEAD").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(work, "prepared-commit"), []byte(strings.TrimSpace(string(head))+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	root, work := preparedWork(t)
 	logCmd := exec.Command("bash", "-c", `set -euo pipefail; source "$1/scripts/efficacy-paths.sh"; efficacy_commands_log`, "bash", root)
 	logCmd.Env = append(os.Environ(), "EFFICACY_WORK="+work)
 	logOut, err := logCmd.Output()
