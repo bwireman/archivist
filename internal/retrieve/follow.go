@@ -81,7 +81,7 @@ func Follow(ctx context.Context, e *Engine, embedder embed.Embedder, opts Option
 		if e.Checkout == "" && edge.Kind == store.LinkPin {
 			continue
 		}
-		if e.Checkout != "" && edge.FromCheckout != "" && !config.SameCheckout(edge.FromCheckout, e.Checkout) {
+		if e.Checkout != "" && (edge.FromCheckout == "" || !config.SameCheckout(edge.FromCheckout, e.Checkout)) {
 			continue
 		}
 		switch edge.Kind {
@@ -193,6 +193,7 @@ func searchRecordLink(edge store.Link, query string, opened map[string]*store.St
 func searchRepoLink(ctx context.Context, parent *Engine, embedder embed.Embedder, opts Options, edge store.Link, opened map[string]*store.Store, cache map[string]SearchLink) SearchLink {
 	if prev, ok := cache[edge.ToRoot]; ok {
 		prev.FromID = edge.FromID
+		cache[edge.ToRoot] = prev
 		return prev
 	}
 	link := SearchLink{Kind: edge.Kind, FromID: edge.FromID, Archive: edge.ToRoot}
@@ -263,6 +264,12 @@ func recordIn(root, id string, opened map[string]*store.Store) (*record.Record, 
 func withSearchSource(link SearchLink, budget *sourceBudget) (SearchLink, error) {
 	files, omitted, err := takeSource(link.Archive, sourcePatterns(link), budget)
 	if err != nil {
+		if os.IsNotExist(err) {
+			if link.Missing == "" {
+				link.Missing = err.Error()
+			}
+			return link, nil
+		}
 		return SearchLink{}, err
 	}
 	link.Files = files
@@ -277,6 +284,12 @@ func withGetSource(link GetLink, budget *sourceBudget) (GetLink, error) {
 	}
 	files, omitted, err := takeSource(link.Archive, patterns, budget)
 	if err != nil {
+		if os.IsNotExist(err) {
+			if link.Missing == "" {
+				link.Missing = err.Error()
+			}
+			return link, nil
+		}
 		return GetLink{}, err
 	}
 	link.Files = files

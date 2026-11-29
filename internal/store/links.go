@@ -93,15 +93,14 @@ func (s *Store) InsertLink(primary string, link Link) error {
 	if err := s.targetRecordExists(norm); err != nil {
 		return err
 	}
-	if norm.FromCheckout == "" {
-		from, err := config.Canonical(primary)
-		if err != nil {
-			return err
-		}
-		norm.FromCheckout = from
-	}
 	_, err = s.db.Exec(`INSERT OR IGNORE INTO record_links (kind, from_checkout, from_id, to_root, to_id) VALUES (?, ?, ?, ?, ?)`,
 		norm.Kind, norm.FromCheckout, norm.FromID, norm.ToRoot, norm.ToID)
+	if err != nil {
+		return err
+	}
+	// A pre-checkout row used from_checkout ''. The new row is the same edge.
+	_, err = s.db.Exec(`DELETE FROM record_links WHERE kind = ? AND from_checkout = '' AND from_id = ? AND to_root = ? AND to_id = ?`,
+		norm.Kind, norm.FromID, norm.ToRoot, norm.ToID)
 	return err
 }
 
@@ -114,13 +113,6 @@ func (s *Store) DeleteLink(primary string, link Link) error {
 	}
 	if err := requireCheckout(norm.ToRoot); err != nil {
 		return err
-	}
-	if norm.FromCheckout == "" {
-		from, err := config.Canonical(primary)
-		if err != nil {
-			return err
-		}
-		norm.FromCheckout = from
 	}
 	rows, err := s.ListLinks()
 	if err != nil {
@@ -230,6 +222,9 @@ func normalizeLink(primary string, link Link) (Link, error) {
 		return Link{}, errors.New("record links: checkout cannot link to itself")
 	}
 	link.ToRoot = to
+	if link.FromCheckout == "" {
+		link.FromCheckout = from
+	}
 	return link, nil
 }
 
