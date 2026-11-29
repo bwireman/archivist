@@ -158,10 +158,7 @@ func (e *Engine) search(ctx context.Context, embedder embed.Embedder, opts Optio
 			kw = anyTermRank[id]
 		}
 		hit := vectorHit[id]
-		snippet := kw.snippet
-		if snippet == "" {
-			snippet = Snippet(rec.Body, opts.Query)
-		}
+		snippet := cardSnippet(rec, kw.snippet, opts.Query)
 		candidate := Result{
 			Record:  rec,
 			Score:   rrfScore(kw.rank, hit.rank),

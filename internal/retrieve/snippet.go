@@ -4,8 +4,27 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/bwireman/archivist/internal/record"
 	"github.com/bwireman/archivist/internal/store"
 )
+
+// fullRuleMax is the longest rule body, in runes, that a search card shows whole.
+// Rules are short must/must-not statements. A window can cut off the clause
+// that carries the constraint, so short rules show all of it.
+const fullRuleMax = 600
+
+// cardSnippet picks the card text for a hit: the whole body for a short rule,
+// otherwise the keyword snippet, otherwise a window around the query.
+func cardSnippet(rec *record.Record, ftsSnippet, query string) string {
+	flat := strings.Join(strings.Fields(rec.Body), " ")
+	if rec.Type == record.TypeRule && utf8.RuneCountInString(flat) <= fullRuleMax {
+		return flat
+	}
+	if ftsSnippet != "" {
+		return ftsSnippet
+	}
+	return Snippet(rec.Body, query)
+}
 
 // Snippet returns a short passage from body centered on the earliest query term.
 // The window is 240 runes. A match at rune 80 or later starts 80 runes earlier.
