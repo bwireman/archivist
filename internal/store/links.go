@@ -89,7 +89,7 @@ func (s *Store) InsertLink(primary string, link Link) error {
 	}
 	// Drop an unstamped or alias copy of the edge just stored.
 	return s.deleteMatching(func(row Link) bool {
-		return sameEdge(row, norm) && !sameStoredRow(row, norm)
+		return sameEdge(row, norm) && (row.FromCheckout != norm.FromCheckout || row.ToRoot != norm.ToRoot)
 	})
 }
 
@@ -127,22 +127,13 @@ func sameEdge(row, norm Link) bool {
 	if row.Kind != norm.Kind || row.FromID != norm.FromID || row.ToID != norm.ToID {
 		return false
 	}
-	if !samePath(row.ToRoot, norm.ToRoot) {
+	if !config.SameCheckout(row.ToRoot, norm.ToRoot) {
 		return false
 	}
 	if row.FromCheckout != "" && !config.SameCheckout(row.FromCheckout, norm.FromCheckout) {
 		return false
 	}
 	return true
-}
-
-func sameStoredRow(row, norm Link) bool {
-	return row.Kind == norm.Kind && row.FromCheckout == norm.FromCheckout &&
-		row.FromID == norm.FromID && row.ToRoot == norm.ToRoot && row.ToID == norm.ToID
-}
-
-func samePath(a, b string) bool {
-	return a == b || config.SameCheckout(a, b)
 }
 
 // NewLink resolves a CLI or MCP link request against primary.

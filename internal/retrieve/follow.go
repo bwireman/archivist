@@ -137,11 +137,8 @@ func LinksForRecord(repo *store.Store, rec *record.Record) ([]GetLink, error) {
 	}
 	budget := &sourceBudget{}
 	out := []GetLink{}
-	for _, edge := range edges {
+	for _, edge := range store.FilterLinks(edges, stored.Checkout) {
 		if edge.FromID != stored.ID {
-			continue
-		}
-		if edge.FromCheckout == "" || !config.SameCheckout(edge.FromCheckout, stored.Checkout) {
 			continue
 		}
 		switch edge.Kind {
@@ -209,13 +206,10 @@ func searchRepoLink(ctx context.Context, parent *Engine, embedder embed.Embedder
 		return link
 	}
 	// Rank inside the target checkout. A later filter would drop that
-	// checkout when other checkouts already filled TopK. Search also
-	// includes a stored symlink spelling of this directory.
+	// checkout when other checkouts already filled TopK. Search expands
+	// this path to every stored spelling of the directory.
 	scoped := opts
-	scoped.Checkouts = config.CheckoutAliases(target)
-	if len(scoped.Checkouts) == 0 {
-		scoped.Checkouts = []string{target}
-	}
+	scoped.Checkouts = []string{target}
 	hits, err := parent.Search(ctx, embedder, scoped)
 	if err != nil {
 		link.Missing = err.Error()
