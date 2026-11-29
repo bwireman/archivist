@@ -14,7 +14,6 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 source "$root/scripts/efficacy-paths.sh"
 project=$(efficacy_project)
 folder=$(basename "$project")
-fixture_re="^project-[0-9]+-${folder}-archivist$"
 slug=$(efficacy_cursor_slug "$project")
 mcps="$HOME/.cursor/projects/$slug/mcps"
 
@@ -35,23 +34,20 @@ while [ "$i" -lt "$tries" ]; do
   ready=""
   others=""
   nfix=0
-  if [ -d "$mcps" ]; then
-    for path in "$mcps"/*; do
-      [ -e "$path" ] || continue
-      name=$(basename "$path")
-      case "$name" in
-      *archivist) ;;
-      *) continue ;;
-      esac
-      [ -f "$path/tools/search.json" ] || continue
-      if printf '%s\n' "$name" | grep -Eq "$fixture_re"; then
-        nfix=$((nfix + 1))
-        ready=$name
-      else
-        others="$others $name"
-      fi
-    done
-  fi
+  for path in "$mcps"/*archivist; do
+    [ -e "$path" ] || continue
+    [ -f "$path/tools/search.json" ] || continue
+    name=$(basename "$path")
+    case "$name" in
+    project-[0-9]*-"$folder"-archivist)
+      nfix=$((nfix + 1))
+      ready=$name
+      ;;
+    *)
+      others="$others $name"
+      ;;
+    esac
+  done
   if [ "$nfix" -eq 1 ] && [ -z "$others" ]; then
     break
   fi
