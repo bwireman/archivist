@@ -210,6 +210,37 @@ func TestGateSnapshot(t *testing.T) {
 	}
 }
 
+func TestPrepareControlClearsCommandLog(t *testing.T) {
+	root := repoRoot(t)
+	work := t.TempDir()
+	prepare := func() {
+		t.Helper()
+		cmd := exec.Command("bash", filepath.Join(root, "scripts", "efficacy-fixture.sh"), "--prepare", "control")
+		cmd.Env = append(os.Environ(), "EFFICACY_WORK="+work)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+	}
+	prepare()
+	logCmd := exec.Command("bash", "-c", `set -euo pipefail; source "$1/scripts/efficacy-paths.sh"; efficacy_commands_log`, "bash", root)
+	logCmd.Env = append(os.Environ(), "EFFICACY_WORK="+work)
+	out, err := logCmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	logPath := strings.TrimSpace(string(out))
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(logPath, []byte("{\"source\":\"cli\",\"command\":\"archivist search\"}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prepare()
+	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
+		t.Fatalf("commands.log still present: %v", err)
+	}
+}
+
 func preparedWork(t *testing.T) (root, work string) {
 	t.Helper()
 	root = repoRoot(t)

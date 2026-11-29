@@ -217,6 +217,8 @@ control)
   replay
   # Subagents inherit PATH, so this is what stops a bare `archivist` call.
   : >"$dest/.archivist-disabled"
+  # Replay does not touch fixture HOME. The previous arm's log would be scored as control.
+  rm -f "$(efficacy_commands_log)"
   write_prepared
   ;;
 with)
