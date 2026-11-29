@@ -1683,9 +1683,9 @@ func (s *Store) DeleteFile(checkout, path string) error {
 	return tx.Commit()
 }
 
-// FileCheckoutKeys lists every checkout spelling stored on files.
-func (s *Store) FileCheckoutKeys() ([]string, error) {
-	rows, err := s.db.Query(`SELECT DISTINCT checkout FROM files`)
+// StoredCheckoutKeys lists checkout spellings that have files or commits.
+func (s *Store) StoredCheckoutKeys() ([]string, error) {
+	rows, err := s.db.Query(`SELECT checkout FROM files UNION SELECT checkout FROM commits`)
 	if err != nil {
 		return nil, err
 	}
@@ -1699,6 +1699,47 @@ func (s *Store) FileCheckoutKeys() ([]string, error) {
 		out = append(out, checkout)
 	}
 	return out, rows.Err()
+}
+
+// CodeMapCheckout is the spelling that holds this directory's code map.
+// The canonical path wins when it has files. Otherwise a stored alias that
+// has files is used, so a map written before that spelling was collapsed
+// still answers map and the reindex prompt.
+func (s *Store) CodeMapCheckout(checkout string) (string, error) {
+	if checkout == "" {
+		return "", nil
+	}
+	canon, err := config.Canonical(checkout)
+	if err != nil {
+		return "", err
+	}
+	keys, err := s.StoredCheckoutKeys()
+	if err != nil {
+		return "", err
+	}
+	alias := ""
+	for _, key := range keys {
+		if !config.SameCheckout(key, canon) {
+			continue
+		}
+		n, err := s.CheckoutFileCount(key)
+		if err != nil {
+			return "", err
+		}
+		if n == 0 {
+			continue
+		}
+		if key == canon {
+			return canon, nil
+		}
+		if alias == "" {
+			alias = key
+		}
+	}
+	if alias != "" {
+		return alias, nil
+	}
+	return canon, nil
 }
 
 func (s *Store) AllFilePaths(checkout string) ([]string, error) {
@@ -2020,8 +2061,10 @@ func (s *Store) ExploreCode(checkout, query string, limit int) (CodeSearch, erro
 		return out, nil
 	}
 	if checkout != "" {
-		if canon, err := config.Canonical(checkout); err == nil {
-			checkout = canon
+		var err error
+		checkout, err = s.CodeMapCheckout(checkout)
+		if err != nil {
+			return out, err
 		}
 	}
 	if limit <= 0 {

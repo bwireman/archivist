@@ -337,13 +337,13 @@ var binaryExts = map[string]bool{
 }
 
 func (idx *Indexer) pruneFiles(seen map[string]struct{}, scopePath string) error {
-	if err := idx.pruneCheckout(idx.Checkout, seen, scopePath, false); err != nil {
+	if err := idx.pruneCheckout(idx.Checkout, seen, scopePath); err != nil {
 		return err
 	}
 	if idx.Checkout == "" {
 		return nil
 	}
-	keys, err := idx.Store.FileCheckoutKeys()
+	keys, err := idx.Store.StoredCheckoutKeys()
 	if err != nil {
 		return err
 	}
@@ -351,17 +351,20 @@ func (idx *Indexer) pruneFiles(seen map[string]struct{}, scopePath string) error
 		if key == idx.Checkout || !config.SameCheckout(key, idx.Checkout) {
 			continue
 		}
-		if err := idx.pruneCheckout(key, nil, scopePath, true); err != nil {
+		if err := idx.pruneCheckout(key, nil, ""); err != nil {
 			return err
 		}
 		if err := idx.Store.DeleteCommitsExcept(key, nil); err != nil {
+			return err
+		}
+		if err := idx.Store.DeleteCheckoutMeta(key); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (idx *Indexer) pruneCheckout(checkout string, seen map[string]struct{}, scopePath string, dropAll bool) error {
+func (idx *Indexer) pruneCheckout(checkout string, seen map[string]struct{}, scopePath string) error {
 	paths, err := idx.Store.AllFilePaths(checkout)
 	if err != nil {
 		return err
@@ -370,10 +373,8 @@ func (idx *Indexer) pruneCheckout(checkout string, seen map[string]struct{}, sco
 		if !pathInScope(p, scopePath) {
 			continue
 		}
-		if !dropAll {
-			if _, ok := seen[p]; ok {
-				continue
-			}
+		if _, ok := seen[p]; ok {
+			continue
 		}
 		if err := idx.Store.DeleteFile(checkout, p); err != nil {
 			return err

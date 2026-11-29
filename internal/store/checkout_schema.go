@@ -233,6 +233,12 @@ ON CONFLICT(checkout, key) DO UPDATE SET value = excluded.value
 	return err
 }
 
+// DeleteCheckoutMeta removes every meta row stored under one checkout spelling.
+func (s *Store) DeleteCheckoutMeta(checkout string) error {
+	_, err := s.db.Exec(`DELETE FROM checkout_meta WHERE checkout = ?`, checkout)
+	return err
+}
+
 func (s *Store) GetCheckoutMeta(checkout, key string) (string, bool, error) {
 	var value string
 	err := s.db.QueryRow(`SELECT value FROM checkout_meta WHERE checkout = ? AND key = ?`, checkout, key).Scan(&value)

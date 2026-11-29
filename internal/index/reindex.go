@@ -5,7 +5,6 @@ import (
 	"strconv"
 
 	"github.com/bwireman/archivist/internal/codemap"
-	"github.com/bwireman/archivist/internal/config"
 	"github.com/bwireman/archivist/internal/store"
 )
 
@@ -18,8 +17,10 @@ func ReindexPrompt(st *store.Store, checkout string) (string, error) {
 		return "", nil
 	}
 	if checkout != "" {
-		if canon, err := config.Canonical(checkout); err == nil {
-			checkout = canon
+		var err error
+		checkout, err = st.CodeMapCheckout(checkout)
+		if err != nil {
+			return "", err
 		}
 	}
 	raw, ok, n, err := lookupCodemap(st, checkout)
