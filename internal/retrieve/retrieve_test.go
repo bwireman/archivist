@@ -646,12 +646,12 @@ func TestLinkSourceSkipsIgnored(t *testing.T) {
 	mustSeed(t, repo, &record.Record{
 		ID: "rec_local", Type: record.TypeFeature, Scope: record.ScopeRepo,
 		Title: "local", Slug: "local", Status: record.StatusAccepted,
-		Body: "local", SourcePath: "docs/local.md",
+		Body: "local", SourcePath: "docs/local.md", Checkout: primary,
 	})
 	mustSeed(t, repo, &record.Record{
 		ID: "rec_remote", Type: record.TypeFeature, Scope: record.ScopeRepo,
 		Title: "remote", Slug: "remote", Status: record.StatusAccepted,
-		Body: "remote", SourcePath: "docs/remote.md",
+		Body: "remote", SourcePath: "docs/remote.md", Checkout: peer,
 		AppliesTo: []string{"*.go", "*.png"},
 	})
 	if err := repo.InsertLink(primary, store.Link{Kind: store.LinkPin, ToRoot: peer, ToID: "rec_remote"}); err != nil {
@@ -682,7 +682,7 @@ func TestLinkSourceCap(t *testing.T) {
 	mustSeed(t, repo, &record.Record{
 		ID: "rec_remote", Type: record.TypeFeature, Scope: record.ScopeRepo,
 		Title: "remote", Slug: "remote", Status: record.StatusAccepted,
-		Body: "remote", SourcePath: "docs/remote.md",
+		Body: "remote", SourcePath: "docs/remote.md", Checkout: peer,
 		AppliesTo: []string{"*.go"},
 	})
 	if err := repo.InsertLink(primary, store.Link{Kind: store.LinkPin, ToRoot: peer, ToID: "rec_remote"}); err != nil {
@@ -712,12 +712,12 @@ func TestGetRecordLinkSource(t *testing.T) {
 	mustSeed(t, repo, &record.Record{
 		ID: "rec_local", Type: record.TypeFeature, Scope: record.ScopeRepo,
 		Title: "local", Slug: "local", Status: record.StatusAccepted,
-		Body: "local", SourcePath: "docs/local.md",
+		Body: "local", SourcePath: "docs/local.md", Checkout: primary,
 	})
 	mustSeed(t, repo, &record.Record{
 		ID: "rec_remote", Type: record.TypeFeature, Scope: record.ScopeRepo,
 		Title: "remote", Slug: "remote", Status: record.StatusAccepted,
-		Body: "remote", SourcePath: "docs/remote.md",
+		Body: "remote", SourcePath: "docs/remote.md", Checkout: peer,
 		AppliesTo: []string{"keep.go"},
 	})
 	if err := repo.InsertLink(primary, store.Link{Kind: store.LinkRecord, FromID: "rec_local", ToRoot: peer, ToID: "rec_remote"}); err != nil {

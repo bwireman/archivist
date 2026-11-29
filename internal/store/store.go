@@ -1223,6 +1223,57 @@ func embeddingSelect(filter RecordFilter, model string, dim int) (string, []any)
 	return q, args
 }
 
+// withCheckoutAliases adds stored checkout spellings that are the same
+// directory as filter.Checkouts. A repo follow searches one checkout, and
+// that checkout may have been indexed through a symlink.
+func (s *Store) withCheckoutAliases(filter RecordFilter) (RecordFilter, error) {
+	if s == nil || len(filter.Checkouts) == 0 {
+		return filter, nil
+	}
+	seen := map[string]struct{}{}
+	keys := make([]string, 0, len(filter.Checkouts))
+	add := func(k string) {
+		if k == "" {
+			return
+		}
+		if _, ok := seen[k]; ok {
+			return
+		}
+		seen[k] = struct{}{}
+		keys = append(keys, k)
+	}
+	for _, checkout := range filter.Checkouts {
+		for _, alias := range config.CheckoutAliases(checkout) {
+			add(alias)
+		}
+	}
+	rows, err := s.db.Query(`SELECT DISTINCT checkout FROM records WHERE checkout != ''`)
+	if err != nil {
+		return filter, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var stored string
+		if err := rows.Scan(&stored); err != nil {
+			return filter, err
+		}
+		for _, checkout := range filter.Checkouts {
+			if config.SameCheckout(stored, checkout) {
+				add(stored)
+				break
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return filter, err
+	}
+	if len(keys) == 0 {
+		return filter, nil
+	}
+	filter.Checkouts = keys
+	return filter, nil
+}
+
 func appendRecordFilter(q string, args []any, filter RecordFilter) (string, []any) {
 	if filter.Type != "" {
 		q += ` AND r.type = ?`
@@ -1253,6 +1304,10 @@ func appendRecordFilter(q string, args []any, filter RecordFilter) (string, []an
 func (s *Store) RankEmbeddings(query []float32, model string, filter RecordFilter, limit int) ([]FTSResult, error) {
 	if len(query) == 0 || limit <= 0 {
 		return nil, nil
+	}
+	filter, err := s.withCheckoutAliases(filter)
+	if err != nil {
+		return nil, err
 	}
 	q, args := embeddingSelect(filter, model, len(query))
 	rows, err := s.db.Query(q, args...)
@@ -1384,6 +1439,10 @@ type FTSResult struct {
 // terms are hits, in bm25 order. Records that match fewer terms follow, marked
 // AnyTerm.
 func (s *Store) SearchFTS(query string, limit int, filter RecordFilter) ([]FTSResult, error) {
+	filter, err := s.withCheckoutAliases(filter)
+	if err != nil {
+		return nil, err
+	}
 	terms := fts5Terms(query)
 	if len(terms) == 0 {
 		return nil, nil

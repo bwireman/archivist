@@ -64,11 +64,11 @@ func Follow(ctx context.Context, e *Engine, embedder embed.Embedder, opts Option
 	if len(edges) == 0 {
 		return []SearchLink{}, nil
 	}
-	repoHits, err := repoHitIDs(e.Repo, results)
+	repoHits, err := repoHitIDs(e.Repo, e.Checkout, results)
 	if err != nil {
 		return nil, err
 	}
-	repoSearch := map[string]SearchLink{}
+	repoSeen := map[string]SearchLink{}
 	budget := &sourceBudget{}
 	out := []SearchLink{}
 	for _, edge := range edges {
@@ -98,10 +98,20 @@ func Follow(ctx context.Context, e *Engine, embedder embed.Embedder, opts Option
 			if _, ok := repoHits[edge.FromID]; !ok {
 				continue
 			}
-			link, err := withSearchSource(searchRepoLink(ctx, e, embedder, opts, edge, repoSearch), budget)
+			key, err := config.Canonical(edge.ToRoot)
+			if err != nil {
+				key = edge.ToRoot
+			}
+			if prev, ok := repoSeen[key]; ok {
+				prev.FromID = edge.FromID
+				out = append(out, prev)
+				continue
+			}
+			link, err := withSearchSource(searchRepoLink(ctx, e, embedder, opts, edge), budget)
 			if err != nil {
 				return nil, err
 			}
+			repoSeen[key] = link
 			out = append(out, link)
 		}
 	}
@@ -118,10 +128,20 @@ func LinksForRecord(repo *store.Store, rec *record.Record) ([]GetLink, error) {
 	if err != nil {
 		return nil, err
 	}
+	stored, ok, err := repo.GetRecordByID(rec.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !ok || stored.Checkout == "" {
+		return []GetLink{}, nil
+	}
 	budget := &sourceBudget{}
 	out := []GetLink{}
 	for _, edge := range edges {
-		if edge.FromID != rec.ID {
+		if edge.FromID != stored.ID {
+			continue
+		}
+		if edge.FromCheckout == "" || !config.SameCheckout(edge.FromCheckout, stored.Checkout) {
 			continue
 		}
 		switch edge.Kind {
@@ -138,7 +158,7 @@ func LinksForRecord(repo *store.Store, rec *record.Record) ([]GetLink, error) {
 	return out, nil
 }
 
-func repoHitIDs(repo *store.Store, results []Result) (map[string]struct{}, error) {
+func repoHitIDs(repo *store.Store, checkout string, results []Result) (map[string]struct{}, error) {
 	ids := make([]string, 0, len(results))
 	for _, r := range results {
 		if r.Record == nil || r.Record.ID == "" {
@@ -151,7 +171,15 @@ func repoHitIDs(repo *store.Store, results []Result) (map[string]struct{}, error
 		return nil, err
 	}
 	out := make(map[string]struct{}, len(found))
-	for id := range found {
+	for id, rec := range found {
+		if rec == nil {
+			continue
+		}
+		// A home-only row has an empty checkout. It does not trigger a
+		// record or repo edge for this checkout.
+		if checkout != "" && (rec.Checkout == "" || !config.SameCheckout(rec.Checkout, checkout)) {
+			continue
+		}
 		out[id] = struct{}{}
 	}
 	return out, nil
@@ -169,26 +197,20 @@ func searchRecordLink(edge store.Link, query string, db *store.Store) SearchLink
 	return link
 }
 
-func searchRepoLink(ctx context.Context, parent *Engine, embedder embed.Embedder, opts Options, edge store.Link, cache map[string]SearchLink) SearchLink {
-	if prev, ok := cache[edge.ToRoot]; ok {
-		prev.FromID = edge.FromID
-		cache[edge.ToRoot] = prev
-		return prev
-	}
+func searchRepoLink(ctx context.Context, parent *Engine, embedder embed.Embedder, opts Options, edge store.Link) SearchLink {
 	link := SearchLink{Kind: edge.Kind, FromID: edge.FromID, Archive: edge.ToRoot}
 	if parent == nil || parent.Repo == nil {
 		link.Missing = "record links: archive is not open"
-		cache[edge.ToRoot] = link
 		return link
 	}
 	target, err := config.Canonical(edge.ToRoot)
 	if err != nil {
 		link.Missing = err.Error()
-		cache[edge.ToRoot] = link
 		return link
 	}
 	// Rank inside the target checkout. A later filter would drop that
-	// checkout when other checkouts already filled TopK.
+	// checkout when other checkouts already filled TopK. Search also
+	// includes a stored symlink spelling of this directory.
 	scoped := opts
 	scoped.Checkouts = config.CheckoutAliases(target)
 	if len(scoped.Checkouts) == 0 {
@@ -197,7 +219,6 @@ func searchRepoLink(ctx context.Context, parent *Engine, embedder embed.Embedder
 	hits, err := parent.Search(ctx, embedder, scoped)
 	if err != nil {
 		link.Missing = err.Error()
-		cache[edge.ToRoot] = link
 		return link
 	}
 	kept := hits[:0]
@@ -208,7 +229,6 @@ func searchRepoLink(ctx context.Context, parent *Engine, embedder embed.Embedder
 		kept = append(kept, hit)
 	}
 	link.Hits = ProjectSearch(kept)
-	cache[edge.ToRoot] = link
 	return link
 }
 

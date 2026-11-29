@@ -996,6 +996,7 @@ func symbolNamed(t *testing.T, st *store.Store, checkout, path, name string) boo
 
 func TestMCPLinkRoundTrip(t *testing.T) {
 	// mcp-link-roundtrip
+	t.Setenv("HOME", t.TempDir())
 	primary := t.TempDir()
 	peer := t.TempDir()
 	repoDB := openMCPCheckout(t, primary, "rec_local")
@@ -1027,6 +1028,7 @@ func openMCPCheckout(t *testing.T, dir, id string) *store.Store {
 		ID: id, Type: record.TypeFeature, Scope: record.ScopeRepo,
 		Title: id, Slug: id, Status: record.StatusAccepted,
 		Body: "body", SourcePath: "docs/" + id + ".md",
+		Checkout: dir,
 	}
 	if err := db.UpsertRecord(rec); err != nil {
 		t.Fatal(err)

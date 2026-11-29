@@ -210,6 +210,34 @@ func TestFollowUsesCheckoutAlias(t *testing.T) {
 	}
 }
 
+func TestRepoLinkFindsSymlinkCheckout(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(dir, "alias")
+	if err := os.Symlink(real, alias); err != nil {
+		t.Fatal(err)
+	}
+	primary := t.TempDir()
+	db := openFollowDB(t)
+	seedFollow(t, db, "rec_local", "local topic", primary)
+	seedFollow(t, db, "rec_peer", "remote topic", alias)
+	if err := db.InsertLink(primary, store.Link{Kind: store.LinkRepo, FromID: "rec_local", ToRoot: real}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := retrieve.Follow(context.Background(), &retrieve.Engine{Repo: db, Checkout: primary}, nil, retrieve.Options{Query: "remote", TopK: 1}, []retrieve.Result{
+		{Record: &record.Record{ID: "rec_local"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || len(got[0].Hits) != 1 || got[0].Hits[0].ID != "rec_peer" {
+		t.Fatalf("hits %#v", got)
+	}
+}
+
 func openFollowDB(t *testing.T) *store.Store {
 	t.Helper()
 	db, err := store.Open(filepath.Join(t.TempDir(), "archive.db"))

@@ -51,28 +51,18 @@ func (s *Store) ListLinks() ([]Link, error) {
 	return out, rows.Err()
 }
 
-// FilterLinks keeps edges that start in checkout. Paths are compared after canonicalization.
+// FilterLinks keeps edges that start in checkout. An empty from_checkout is an
+// unstamped row and is left out. Paths match when they are the same directory.
 func FilterLinks(links []Link, checkout string) []Link {
 	if checkout == "" {
 		return links
 	}
-	canon, err := config.Canonical(checkout)
-	if err != nil {
-		canon = checkout
-	}
 	out := make([]Link, 0, len(links))
 	for _, link := range links {
-		from := link.FromCheckout
-		if from == "" {
+		if link.FromCheckout == "" || !config.SameCheckout(link.FromCheckout, checkout) {
 			continue
 		}
-		if from == checkout || from == canon {
-			out = append(out, link)
-			continue
-		}
-		if c, err := config.Canonical(from); err == nil && c == canon {
-			out = append(out, link)
-		}
+		out = append(out, link)
 	}
 	return out
 }
@@ -93,36 +83,36 @@ func (s *Store) InsertLink(primary string, link Link) error {
 	if err := s.targetRecordExists(norm); err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`INSERT OR IGNORE INTO record_links (kind, from_checkout, from_id, to_root, to_id) VALUES (?, ?, ?, ?, ?)`,
-		norm.Kind, norm.FromCheckout, norm.FromID, norm.ToRoot, norm.ToID)
-	if err != nil {
+	if _, err := s.db.Exec(`INSERT OR IGNORE INTO record_links (kind, from_checkout, from_id, to_root, to_id) VALUES (?, ?, ?, ?, ?)`,
+		norm.Kind, norm.FromCheckout, norm.FromID, norm.ToRoot, norm.ToID); err != nil {
 		return err
 	}
-	// A pre-checkout row used from_checkout ''. The new row is the same edge.
-	_, err = s.db.Exec(`DELETE FROM record_links WHERE kind = ? AND from_checkout = '' AND from_id = ? AND to_root = ? AND to_id = ?`,
-		norm.Kind, norm.FromID, norm.ToRoot, norm.ToID)
-	return err
+	// Drop an unstamped or alias copy of the edge just stored.
+	return s.deleteMatching(func(row Link) bool {
+		return sameEdge(row, norm) && !sameStoredRow(row, norm)
+	})
 }
 
-// DeleteLink removes one edge. A missing row is success. The caller opens the
-// store with Open, which creates the table.
+// DeleteLink removes one edge. A missing row is success. The target directory
+// may already be gone. to_root matches when it is the same directory, including
+// a symlink spelling stored on an older row.
 func (s *Store) DeleteLink(primary string, link Link) error {
 	norm, err := normalizeLink(primary, link)
 	if err != nil {
 		return err
 	}
-	if err := requireCheckout(norm.ToRoot); err != nil {
-		return err
-	}
+	return s.deleteMatching(func(row Link) bool {
+		return sameEdge(row, norm)
+	})
+}
+
+func (s *Store) deleteMatching(match func(Link) bool) error {
 	rows, err := s.ListLinks()
 	if err != nil {
 		return err
 	}
 	for _, row := range rows {
-		if row.Kind != norm.Kind || row.FromID != norm.FromID || row.ToRoot != norm.ToRoot || row.ToID != norm.ToID {
-			continue
-		}
-		if row.FromCheckout != "" && !config.SameCheckout(row.FromCheckout, norm.FromCheckout) {
+		if !match(row) {
 			continue
 		}
 		if _, err = s.db.Exec(`DELETE FROM record_links WHERE kind = ? AND from_checkout = ? AND from_id = ? AND to_root = ? AND to_id = ?`,
@@ -131,6 +121,28 @@ func (s *Store) DeleteLink(primary string, link Link) error {
 		}
 	}
 	return nil
+}
+
+func sameEdge(row, norm Link) bool {
+	if row.Kind != norm.Kind || row.FromID != norm.FromID || row.ToID != norm.ToID {
+		return false
+	}
+	if !samePath(row.ToRoot, norm.ToRoot) {
+		return false
+	}
+	if row.FromCheckout != "" && !config.SameCheckout(row.FromCheckout, norm.FromCheckout) {
+		return false
+	}
+	return true
+}
+
+func sameStoredRow(row, norm Link) bool {
+	return row.Kind == norm.Kind && row.FromCheckout == norm.FromCheckout &&
+		row.FromID == norm.FromID && row.ToRoot == norm.ToRoot && row.ToID == norm.ToID
+}
+
+func samePath(a, b string) bool {
+	return a == b || config.SameCheckout(a, b)
 }
 
 // NewLink resolves a CLI or MCP link request against primary.
@@ -243,12 +255,12 @@ func (s *Store) localRecordExists(link Link) error {
 	if link.Kind == LinkPin {
 		return nil
 	}
-	_, ok, err := s.GetRecordByID(link.FromID)
+	rec, err := s.recordForLink(link.FromID)
 	if err != nil {
 		return err
 	}
-	if !ok {
-		return fmt.Errorf("record links: record %s not found", link.FromID)
+	if rec.Checkout == "" || !config.SameCheckout(rec.Checkout, link.FromCheckout) {
+		return fmt.Errorf("record links: record %s is not in this checkout", link.FromID)
 	}
 	return nil
 }
@@ -257,17 +269,28 @@ func (s *Store) targetRecordExists(link Link) error {
 	if link.Kind == LinkRepo {
 		return nil
 	}
-	rec, ok, err := s.GetRecordByID(link.ToID)
+	rec, err := s.recordForLink(link.ToID)
 	if err != nil {
 		return err
-	}
-	if !ok {
-		return fmt.Errorf("record links: record %s not found", link.ToID)
 	}
 	if !record.ValidType(rec.Type) {
 		return fmt.Errorf("record links: record %s has type %s", link.ToID, rec.Type)
 	}
+	if rec.Checkout == "" || !config.SameCheckout(rec.Checkout, link.ToRoot) {
+		return fmt.Errorf("record links: record %s is not in %s", link.ToID, link.ToRoot)
+	}
 	return nil
+}
+
+func (s *Store) recordForLink(id string) (*record.Record, error) {
+	rec, ok, err := s.GetRecordByID(id)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("record links: record %s not found", id)
+	}
+	return rec, nil
 }
 
 func (s *Store) hasRecordLinks() (bool, error) {

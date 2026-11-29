@@ -22,12 +22,12 @@ func TestLinkDoesNotCreateRepoLinksJSON(t *testing.T) {
 	seedCheckoutRecord(t, primary, &record.Record{
 		ID: "rec_local", Type: record.TypeFeature, Scope: record.ScopeRepo,
 		Title: "rec_local", Slug: "rec_local", Status: record.StatusAccepted,
-		Body: "body", SourcePath: "docs/rec_local.md",
+		Body: "body", SourcePath: "docs/rec_local.md", Checkout: primary,
 	})
 	seedCheckoutRecord(t, peer, &record.Record{
 		ID: "rec_remote", Type: record.TypeFeature, Scope: record.ScopeRepo,
 		Title: "rec_remote", Slug: "rec_remote", Status: record.StatusAccepted,
-		Body: "body", SourcePath: "docs/rec_remote.md",
+		Body: "body", SourcePath: "docs/rec_remote.md", Checkout: peer,
 	})
 	cfg := config.Default()
 	cfg.LogCommands = true
