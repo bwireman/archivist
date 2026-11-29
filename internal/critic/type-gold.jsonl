@@ -1,0 +1,12 @@
+{"title":"SQLite is the live archive","body":"Records live in one SQLite file. Markdown under records directories is optional import input, not the source of truth.","type":"decision"}
+{"title":"MCP is the agent API","body":"Agents consult and write the archive over MCP. The CLI is the fallback when MCP is unavailable.","type":"decision"}
+{"title":"Must search before remember","body":"A later session must search before adding a record so a current document is updated instead of duplicated.","type":"rule"}
+{"title":"Must not guess APIs from chat memory","body":"When the user recalls a past choice, search the archive. Do not trust the current transcript as the source.","type":"rule"}
+{"title":"Hybrid search","body":"Search fuses FTS and vectors. Each hit names its channel as fts, vector, or hybrid. Code-map files may appear beside records.","type":"feature"}
+{"title":"Command log","body":"When log_commands is true, CLI and MCP archive calls append JSONL in and out lines that share an id.","type":"feature"}
+{"title":"Initialize an empty archive","body":"Run init, import typed markdown, index the code map, then remember gaps the scan finds. Embed once if Ollama is up.","type":"guide"}
+{"title":"Cite a record that changed the work","body":"Before the turn ends, cite each retrieved record that changed what you did. Skip a hit you did not use.","type":"guide"}
+{"title":"Package layout","body":"internal/store is SQLite. internal/retrieve is search. internal/mcp is the stdio server. cmd/archivist is the binary.","type":"map"}
+{"title":"Config files","body":"~/.archivist/config.json holds settings. commands.log and plans live under ~/.archivist/checkouts/<sha256>/.","type":"map"}
+{"title":"Relative EFFICACY_DB fails","body":"go test runs in the package directory, so a relative seed database path cannot mean the repo root.","type":"pitfall"}
+{"title":"Fixture HOME is outside the workspace","body":"A sandboxed ./bin/archivist cannot write the shim archive.db. MCP can. CLI fallback looks like mcp: none.","type":"pitfall"}

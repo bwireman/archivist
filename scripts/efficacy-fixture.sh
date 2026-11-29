@@ -22,13 +22,14 @@ home_dir="$work/home"
 
 usage() {
   cat <<'EOF'
-Usage: efficacy-fixture.sh [--prepare with|feature|plan|control] [snapshot-dir]
+Usage: efficacy-fixture.sh [--prepare with|feature|plan|control] [snapshot]
 
 With no flags, replay the checkout at the last manifest commit and push main.
 --prepare with     checkout pre-transfer, install an empty archive
 --prepare feature  restore snapshot onto main and drop plan-changes
 --prepare plan     restore snapshot onto main and install the unattended skill
 --prepare control  replay main with no archive and .archivist-disabled
+Snapshot is a directory with archive.db, index.db, or seed.db, or a .db file.
 EOF
 }
 
@@ -40,8 +41,8 @@ if [ "${1:-}" = "--prepare" ]; then
   case "$mode" in
   with | control) ;;
   feature | plan)
-    if [ -z "$snap" ] || [ ! -d "$snap" ]; then
-      echo "efficacy-fixture.sh: snapshot dir required" >&2
+    if [ -z "$snap" ] || { [ ! -d "$snap" ] && [ ! -f "$snap" ]; }; then
+      echo "efficacy-fixture.sh: snapshot dir or database required" >&2
       exit 1
     fi
     ;;
@@ -105,6 +106,11 @@ replay() {
   git -c init.defaultBranch=main -c extensions.objectFormat=sha1 init --bare "$origin" >/dev/null
   git -C "$dest" remote add origin "$origin"
   git -C "$dest" push -u origin main >/dev/null
+}
+
+write_prepared() {
+  mkdir -p "$(efficacy_work)"
+  git -C "$dest" rev-parse HEAD >"$(efficacy_prepared_commit)"
 }
 
 # Point the checkout at this work dir's shim. Does not wipe the home database.
@@ -187,18 +193,26 @@ PY
 
 restore_snapshot() {
   replay
-  if [ ! -f "$snap/archive.db" ]; then
-    echo "efficacy-fixture.sh: snapshot has no archive.db" >&2
+  snap_db=$(efficacy_snapshot_db "$snap") || {
+    echo "efficacy-fixture.sh: snapshot has no archive.db, index.db, or seed.db ($snap)" >&2
     exit 1
-  fi
+  }
   saved=$(mktemp)
-  cp -a "$snap/archive.db" "$saved"
-  if [ -f "$snap/.archivist.json" ]; then
-    cp -a "$snap/.archivist.json" "$dest/.archivist.json"
+  cp -a "$snap_db" "$saved"
+  snap_dir=$snap
+  if [ -f "$snap" ]; then
+    snap_dir=$(dirname "$snap")
   fi
-  cp -a "$snap/.archivist-install.json" "$dest/.archivist-install.json"
-  rm -rf "$dest/.cursor"
-  cp -a "$snap/.cursor" "$dest/.cursor"
+  if [ -f "$snap_dir/.archivist.json" ]; then
+    cp -a "$snap_dir/.archivist.json" "$dest/.archivist.json"
+  fi
+  if [ -f "$snap_dir/.archivist-install.json" ]; then
+    cp -a "$snap_dir/.archivist-install.json" "$dest/.archivist-install.json"
+  fi
+  if [ -d "$snap_dir/.cursor" ]; then
+    rm -rf "$dest/.cursor"
+    cp -a "$snap_dir/.cursor" "$dest/.cursor"
+  fi
   write_shim
   archive_db=$(efficacy_archive_db)
   mkdir -p "$(dirname "$archive_db")"
@@ -213,11 +227,15 @@ restore_snapshot() {
 }
 
 case "$mode" in
-"") replay ;;
+"")
+  replay
+  write_prepared
+  ;;
 control)
   replay
   # Subagents inherit PATH, so this is what stops a bare `archivist` call.
   : >"$dest/.archivist-disabled"
+  write_prepared
   ;;
 with)
   replay
@@ -235,6 +253,7 @@ with)
   if [ -d "$dest/docs/decisions" ] && [ -z "$(ls -A "$dest/docs/decisions")" ]; then
     rmdir "$dest/docs/decisions"
   fi
+  write_prepared
   ;;
 feature)
   restore_snapshot
@@ -242,6 +261,7 @@ feature)
   # so they match this tree; a stale notice on every command is not the eval.
   "$dest/bin/archivist" --path "$dest" skills install --target cursor --cli ./bin/archivist
   rm -rf "$dest/.cursor/skills/plan-changes"
+  write_prepared
   ;;
 plan)
   restore_snapshot
@@ -249,5 +269,6 @@ plan)
   mkdir -p "$dest/.cursor/skills/plan-changes"
   cp -a "$src/skills/plan-changes/SKILL.md" "$dest/.cursor/skills/plan-changes/SKILL.md"
   pin_cli
+  write_prepared
   ;;
 esac

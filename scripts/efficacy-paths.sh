@@ -27,3 +27,30 @@ efficacy_archive_db() {
 efficacy_commands_log() {
   printf '%s\n' "$(efficacy_home)/.archivist/checkouts/$(efficacy_hex)/commands.log"
 }
+
+efficacy_prepared_commit() {
+  printf '%s\n' "$(efficacy_work)/prepared-commit"
+}
+
+# Snapshot database: a .db file, or a directory holding archive.db, index.db, or seed.db.
+efficacy_snapshot_db() {
+  local snap=${1:-}
+  if [ -z "$snap" ]; then
+    return 1
+  fi
+  if [ -f "$snap" ]; then
+    printf '%s\n' "$snap"
+    return 0
+  fi
+  if [ ! -d "$snap" ]; then
+    return 1
+  fi
+  local cand
+  for cand in archive.db index.db seed.db; do
+    if [ -f "$snap/$cand" ]; then
+      printf '%s\n' "$snap/$cand"
+      return 0
+    fi
+  done
+  return 1
+}

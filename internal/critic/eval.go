@@ -38,18 +38,32 @@ type Summary struct {
 	SchemaSHA256    string
 }
 
-// Measure scores items. A judge error aborts. An unusable answer counts as wrong.
+// Measure scores items. A judge error aborts and returns the counts so far.
+// An unusable answer counts as wrong.
 func Measure(ctx context.Context, items []Item, judge func(context.Context, string, string) (Result, error)) (Summary, error) {
 	var typeCorrect, typeN, lastingCorrect, lastingN int
 	typeGold := make([]string, 0, len(items))
 	lastingGold := make([]string, 0, len(items))
+	finish := func(err error) (Summary, error) {
+		s := Summary{
+			NType:           typeN,
+			NLasting:        lastingN,
+			TypeAccuracy:    ratio(typeCorrect, typeN),
+			TypeMajority:    majority(typeGold),
+			LastingAccuracy: ratio(lastingCorrect, lastingN),
+			LastingMajority: majority(lastingGold),
+		}
+		s.TypeBeat = s.TypeAccuracy > s.TypeMajority
+		s.LastingBeat = s.LastingAccuracy > s.LastingMajority
+		return s, err
+	}
 	for _, item := range items {
 		if err := ctx.Err(); err != nil {
-			return Summary{}, err
+			return finish(err)
 		}
 		got, err := judge(ctx, item.Title, item.Body)
 		if err != nil {
-			return Summary{}, err
+			return finish(err)
 		}
 		if item.ScoreType {
 			typeN++
@@ -68,17 +82,7 @@ func Measure(ctx context.Context, items []Item, judge func(context.Context, stri
 			lastingCorrect++
 		}
 	}
-	s := Summary{
-		NType:           typeN,
-		NLasting:        lastingN,
-		TypeAccuracy:    ratio(typeCorrect, typeN),
-		TypeMajority:    majority(typeGold),
-		LastingAccuracy: ratio(lastingCorrect, lastingN),
-		LastingMajority: majority(lastingGold),
-	}
-	s.TypeBeat = s.TypeAccuracy > s.TypeMajority
-	s.LastingBeat = s.LastingAccuracy > s.LastingMajority
-	return s, nil
+	return finish(nil)
 }
 
 func ratio(correct, n int) float64 {
@@ -103,11 +107,18 @@ func majority(labels []string) float64 {
 	return float64(best) / float64(len(labels))
 }
 
-// Negative is one line of evals/critic/negatives.jsonl.
+// Negative is one line of internal/critic/negatives.jsonl.
 type Negative struct {
 	Class string `json:"class"`
 	Title string `json:"title"`
 	Body  string `json:"body"`
+}
+
+// TypeGold is one line of internal/critic/type-gold.jsonl.
+type TypeGold struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
+	Type  string `json:"type"`
 }
 
 // LoadNegatives reads lasting-only items. Gold lasting is false. They are not scored on type.
@@ -142,8 +153,60 @@ func LoadNegatives(r io.Reader) ([]Item, error) {
 	return out, nil
 }
 
+// LoadTypeGold reads labeled type items. They are the type hold-out; stored
+// archive types are not type gold.
+func LoadTypeGold(r io.Reader) ([]Item, error) {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	var out []Item
+	line := 0
+	for sc.Scan() {
+		line++
+		text := strings.TrimSpace(sc.Text())
+		if text == "" {
+			continue
+		}
+		var g TypeGold
+		if err := json.Unmarshal([]byte(text), &g); err != nil {
+			return nil, fmt.Errorf("type-gold line %d: %w", line, err)
+		}
+		if !record.ValidType(record.Type(g.Type)) {
+			return nil, fmt.Errorf("type-gold line %d: unknown type %q", line, g.Type)
+		}
+		if strings.TrimSpace(g.Title) == "" || strings.TrimSpace(g.Body) == "" {
+			return nil, fmt.Errorf("type-gold line %d: empty title or body", line)
+		}
+		out = append(out, Item{
+			Title: g.Title, Body: g.Body, GoldType: g.Type,
+			GoldLasting: true, ScoreType: true,
+		})
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// FilterCheckout keeps repo rows for checkout. all keeps every row.
+func FilterCheckout(recs []*record.Record, checkout string, all bool) []*record.Record {
+	if all {
+		return recs
+	}
+	var out []*record.Record
+	for _, rec := range recs {
+		if rec == nil {
+			continue
+		}
+		if rec.Checkout == checkout {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
 // RecordsToItems keeps current rows with a title and a body.
 // Deprecated and superseded rows are left out. Gold lasting is true.
+// ScoreType is false: type gold is type-gold.jsonl, not the stored type.
 func RecordsToItems(recs []*record.Record) []Item {
 	var out []Item
 	for _, rec := range recs {
@@ -158,7 +221,7 @@ func RecordsToItems(recs []*record.Record) []Item {
 			Body:        rec.Body,
 			GoldType:    string(rec.Type),
 			GoldLasting: true,
-			ScoreType:   true,
+			ScoreType:   false,
 		})
 	}
 	return out
@@ -192,8 +255,9 @@ func fileSHA256(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Run measures items and writes the report only after every judge call succeeds
-// and the model is listed. A missing model returns an error and does not create reportPath.
+// Run measures items and writes the report. A missing model returns an error
+// and does not create reportPath. A judge error still writes the partial
+// counts, then returns that error.
 func Run(ctx context.Context, client *Client, embedModel string, items []Item, reportPath string) error {
 	if client == nil {
 		return fmt.Errorf("critic client is nil")
@@ -211,12 +275,15 @@ func Run(ctx context.Context, client *Client, embedModel string, items []Item, r
 	if !ok {
 		return fmt.Errorf("ollama has no model %q", client.Model)
 	}
-	summary, err := Measure(ctx, items, client.Judge)
-	if err != nil {
-		return err
-	}
+	summary, measureErr := Measure(ctx, items, client.Judge)
 	summary.Model = client.Model
 	summary.PromptSHA256 = fileSHA256([]byte(client.Prompt))
 	summary.SchemaSHA256 = fileSHA256(client.Schema)
-	return os.WriteFile(reportPath, []byte(FormatReport(summary)), 0o644)
+	if err := os.WriteFile(reportPath, []byte(FormatReport(summary)), 0o644); err != nil {
+		if measureErr != nil {
+			return fmt.Errorf("%w (also write report: %v)", measureErr, err)
+		}
+		return err
+	}
+	return measureErr
 }

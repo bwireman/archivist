@@ -20,17 +20,23 @@ import (
 
 func main() {
 	model := flag.String("model", "gemma4:e2b", "ollama instruct tag")
-	report := flag.String("report", "evals/critic/report.md", "report path; does not update the embedded gate in internal/critic/report.md")
+	report := flag.String("report", "internal/critic/report.md", "report path; remember reads the embedded copy of this file")
 	negatives := flag.String("negatives", "internal/critic/negatives.jsonl", "lasting negatives jsonl")
+	types := flag.String("types", "internal/critic/type-gold.jsonl", "labeled type hold-out jsonl")
+	all := flag.Bool("all", false, "score every checkout in the home database")
 	flag.Parse()
-	if err := run(context.Background(), *model, *report, *negatives); err != nil {
+	if err := run(context.Background(), *model, *report, *negatives, *types, *all); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, model, reportPath, negativesPath string) error {
+func run(ctx context.Context, model, reportPath, negativesPath, typesPath string, all bool) error {
 	root, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	canon, err := config.Canonical(root)
 	if err != nil {
 		return err
 	}
@@ -67,7 +73,11 @@ func run(ctx context.Context, model, reportPath, negativesPath string) error {
 	if err != nil {
 		return err
 	}
+	recs = critic.FilterCheckout(recs, canon, all)
 	items := critic.RecordsToItems(recs)
+	if !all && len(items) == 0 {
+		return fmt.Errorf("no current records for checkout %s (pass --all)", canon)
+	}
 	f, err := os.Open(negativesPath)
 	if err != nil {
 		return err
@@ -78,6 +88,19 @@ func run(ctx context.Context, model, reportPath, negativesPath string) error {
 		return err
 	}
 	items = append(items, negs...)
+	tf, err := os.Open(typesPath)
+	if err != nil {
+		return err
+	}
+	defer tf.Close()
+	typeGold, err := critic.LoadTypeGold(tf)
+	if err != nil {
+		return err
+	}
+	if len(typeGold) == 0 {
+		return fmt.Errorf("type-gold %s is empty", typesPath)
+	}
+	items = append(items, typeGold...)
 	n := len(items)
 	var i int
 	client.Progress = func() {

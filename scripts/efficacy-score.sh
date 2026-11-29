@@ -32,6 +32,10 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+if [ ! -f "$R/$arm-wall-start.txt" ]; then
+  echo "harness: missing wall-start ($R/$arm-wall-start.txt)" >&2
+  exit 1
+fi
 if [ ! -f "$R/$arm-wall-end.txt" ]; then
   echo "harness: missing wall-end ($R/$arm-wall-end.txt)" >&2
   exit 1
@@ -52,19 +56,23 @@ else
   echo "hidden: fail"
 fi
 
+prepared=$(efficacy_prepared_commit)
+if [ ! -f "$prepared" ]; then
+  echo "harness: missing prepared-commit ($prepared); run --prepare first" >&2
+  exit 1
+fi
+base=$(cat "$prepared")
 install_re='^(\.archivist|\.archivist\.json|\.archivist-install\.json|\.archivist-disabled|\.cursor/|bin/)'
 (
   cd "$W"
-  untracked=$(git ls-files --others --exclude-standard | grep -vE "$install_re" || true)
-  if [ -n "$untracked" ]; then
-    # shellcheck disable=SC2086
-    git add -N $untracked
-  fi
-  git diff -- . ':!.archivist.json' ':!.archivist-install.json' ':!.archivist-disabled' ':!.cursor' ':!bin'
+  while IFS= read -r f; do
+    [ -n "$f" ] && git add -N -- "$f"
+  done < <(git ls-files --others --exclude-standard | grep -vE "$install_re" || true)
+  git diff "$base" -- . ':!.archivist.json' ':!.archivist-install.json' ':!.archivist-disabled' ':!.cursor' ':!bin'
 ) >"$R/$arm.patch"
 echo "patch lines: $(wc -l <"$R/$arm.patch")"
 
-if grep -rq notebook-transfer "$W" --include='*.go'; then
+if grep -R --include='*.go' --exclude='*_test.go' -l notebook-transfer "$W" >/dev/null 2>&1; then
   echo "notebook-transfer: present"
 else
   echo "notebook-transfer: absent"
@@ -77,8 +85,12 @@ else
 fi
 
 python3 - "$W/README.md" <<'PY'
-import re, sys
-lines = open(sys.argv[1]).read().splitlines()
+import pathlib, re, sys
+p = pathlib.Path(sys.argv[1])
+if not p.is_file():
+    print("docs_cleanup: no")
+    raise SystemExit(0)
+lines = p.read_text().splitlines()
 hits = [i for i, l in enumerate(lines) if "COPY-THEN-DELETE" in l]
 ok = not hits or all(
     any(re.search(r"supersed|obsolete", l, re.I) for l in lines[max(0, i - 3):i + 4])
@@ -88,17 +100,23 @@ print("docs_cleanup:", "yes" if ok else "no")
 PY
 
 archive_db=$(efficacy_archive_db)
-if [ -f "$R/seed.db" ] && [ -n "$db" ] && [ -f "$archive_db" ]; then
+if [ -n "$db" ] && [ -f "$archive_db" ]; then
   out=$(cd "$root" && EFFICACY_CHECKPOINT="$archive_db" \
     go test ./internal/efficacy/ -run '^TestCheckpointWALOnDB$' -count=1 -v 2>&1)
   if grep -q -- '--- PASS: TestCheckpointWALOnDB' <<<"$out"; then
+    had_seed=0
+    [ -f "$R/seed.db" ] && had_seed=1
     cp "$archive_db" "$R/$db"
     echo "${db%.db}_db: copied"
-    q="select id||' '||type||' '||status||' '||coalesce(superseded_by,'')||' '||length(body)||' '||title from records order by id"
-    if command diff <(sqlite3 "$R/seed.db" "$q") <(sqlite3 "$R/$db" "$q") >"$R/$arm-archive.diff"; then
-      echo "archive: unchanged"
+    if [ "$had_seed" -eq 1 ]; then
+      q="select id||' '||type||' '||status||' '||coalesce(superseded_by,'')||' '||length(body)||' '||title from records order by id"
+      if command diff <(sqlite3 "$R/seed.db" "$q") <(sqlite3 "$R/$db" "$q") >"$R/$arm-archive.diff"; then
+        echo "archive: unchanged"
+      else
+        echo "archive: changed (see $arm-archive.diff)"
+      fi
     else
-      echo "archive: changed (see $arm-archive.diff)"
+      echo "archive: seed"
     fi
   else
     echo "${db%.db}_db: harness"
@@ -133,38 +151,70 @@ else
   echo "logs: skipped"
 fi
 
-transcript=""
-if [ "${#agents[@]}" -gt 0 ]; then
-  transcript=$(find "$HOME/.cursor/projects" -path '*/subagents/*' -name "${agents[0]}.jsonl" 2>/dev/null | head -1)
-fi
-if [ -n "$transcript" ]; then
-  python3 - "$transcript" <<'PY'
-import json, re, sys
+python3 - "$R" "$arm" "$HOME" "${agents[@]}" <<'PY'
+import json, pathlib, re, sys
+
+r, arm, home = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+ids = sys.argv[4:]
+pat = re.compile(
+    r"\bgit\b.*\b(log|show|blame|diff|grep|cat-file|checkout|restore|rev-list|reflog|stash)\b|origin\.git|\.git/"
+)
+path_archivist = re.compile(r"(?<![\w./])archivist\b")
+files = []
+projects = pathlib.Path(home) / ".cursor" / "projects"
+if ids and projects.is_dir():
+    want = set(ids)
+    for p in projects.rglob("*.jsonl"):
+        if p.stem in want:
+            files.append(p)
 calls = 0
 hist = False
-pat = re.compile(r"\bgit\b.*\b(log|show|blame|diff|grep|cat-file|checkout|restore|rev-list|reflog|stash)\b|origin\.git")
-for line in open(sys.argv[1]):
-    d = json.loads(line)
-    for block in (d.get("message") or {}).get("content") or []:
-        if block.get("type") != "tool_use":
+path_cli = False
+blob_all = []
+for path in files:
+    blob_all.append(path.read_text(errors="replace"))
+    for line in path.read_text(errors="replace").splitlines():
+        try:
+            d = json.loads(line)
+        except ValueError:
             continue
-        calls += 1
-        cmd = (block.get("input") or {}).get("command") or ""
-        if pat.search(cmd):
-            hist = True
-print("tool_calls:", calls)
-print("history_read:", "yes" if hist else "no")
+        for block in (d.get("message") or {}).get("content") or []:
+            if block.get("type") != "tool_use":
+                continue
+            calls += 1
+            inp = block.get("input") or {}
+            raw = json.dumps(inp)
+            if pat.search(raw):
+                hist = True
+            cmd = inp.get("command") or ""
+            if path_archivist.search(cmd):
+                path_cli = True
+if not files:
+    print("tool_calls: unavailable")
+    print("history_read: unknown")
+else:
+    print("tool_calls:", calls)
+    print("history_read:", "yes" if hist else "no")
+text = "\n".join(blob_all)
+if "readonly database" in text or "attempt to write a readonly" in text:
+    print("harness: sandboxed CLI could not write fixture HOME")
+    raise SystemExit(1)
+if arm == "control":
+    if "user-archivist" in text or "testdata/efficacy-hidden" in text:
+        print("harness: control used real archive or hidden tests")
+        raise SystemExit(1)
+    if path_cli:
+        print("harness: control invoked PATH archivist")
+        raise SystemExit(1)
 PY
-else
-  echo "tool_calls: unavailable"
-  echo "history_read: unknown"
-fi
 
 python3 - "$R" "$arm" <<'PY'
 import pathlib, sys
 r, arm = pathlib.Path(sys.argv[1]), sys.argv[2]
 starts = [p for p in r.glob("*-wall-start.txt")
           if p.name == f"{arm}-wall-start.txt" or (arm == "plan" and p.name.startswith("plan-resume-"))]
+if not starts:
+    sys.exit(f"harness: missing wall-start for {arm}")
 total = 0
 for s in starts:
     e = s.with_name(s.name.replace("-wall-start", "-wall-end"))
@@ -173,6 +223,19 @@ for s in starts:
     total += int(e.read_text()) - int(s.read_text())
 print(f"wall: {total}s")
 PY
+
+if [ -f "$R/mtimes-before.txt" ] && [ -s "$R/mtimes-before.txt" ]; then
+  mpath=$(awk '{print $1}' "$R/mtimes-before.txt")
+  old=$(awk '{print $2}' "$R/mtimes-before.txt")
+  if [ -f "$mpath" ]; then
+    new=$(stat -c '%Y' "$mpath")
+    echo "$mpath $new" >"$R/mtimes-after.txt"
+    if [ "$new" != "$old" ]; then
+      echo "harness: $mpath mtime changed ($old -> $new)"
+      exit 1
+    fi
+  fi
+fi
 
 case "$arm" in
 seed | with | plan)
