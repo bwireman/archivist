@@ -104,9 +104,7 @@ var (
 	parsers  = map[*sitter.Language]*sitter.Parser{}
 )
 
-func parserFor(lang *sitter.Language) *sitter.Parser {
-	parserMu.Lock()
-	defer parserMu.Unlock()
+func cachedParser(lang *sitter.Language) *sitter.Parser {
 	if p, ok := parsers[lang]; ok {
 		return p
 	}
@@ -117,7 +115,10 @@ func parserFor(lang *sitter.Language) *sitter.Parser {
 }
 
 func extractTreeSitter(path, content string, spec languageSpec, ext string) (Result, error) {
-	parser := parserFor(spec.lang)
+	// A tree-sitter parser is not safe for concurrent Parse calls.
+	parserMu.Lock()
+	defer parserMu.Unlock()
+	parser := cachedParser(spec.lang)
 	tree, err := parser.ParseCtx(context.Background(), nil, []byte(content))
 	if err != nil {
 		return Result{}, fmt.Errorf("parse %s: %w", path, err)
@@ -168,7 +169,11 @@ func extractTreeSitter(path, content string, spec languageSpec, ext string) (Res
 		}
 		for _, want := range spec.imports {
 			if nt == want {
-				imp := strings.TrimSpace(string(src[node.StartByte():node.EndByte()]))
+				imp, ok := nodeText(src, node)
+				if !ok {
+					continue
+				}
+				imp = strings.TrimSpace(imp)
 				res.Edges = append(res.Edges, store.SymbolEdge{
 					FromFile: path,
 					ToPath:   cleanImport(imp),
@@ -192,7 +197,11 @@ func findPackage(root *sitter.Node, src []byte, pkgNode string) string {
 			return
 		}
 		if node.Type() == pkgNode {
-			text := strings.TrimPrefix(string(src[node.StartByte():node.EndByte()]), "package ")
+			raw, ok := nodeText(src, node)
+			if !ok {
+				return
+			}
+			text := strings.TrimPrefix(raw, "package ")
 			fields := strings.Fields(text)
 			if len(fields) > 0 {
 				name = fields[0]
@@ -218,10 +227,25 @@ func symbolName(node *sitter.Node, src []byte) string {
 		}
 		switch child.Type() {
 		case "identifier", "field_identifier", "type_identifier", "property_identifier":
-			return string(src[child.StartByte():child.EndByte()])
+			text, ok := nodeText(src, child)
+			if !ok {
+				return ""
+			}
+			return text
 		}
 	}
 	return ""
+}
+
+func nodeText(src []byte, node *sitter.Node) (string, bool) {
+	if node == nil {
+		return "", false
+	}
+	start, end := int(node.StartByte()), int(node.EndByte())
+	if start < 0 || end < start || end > len(src) {
+		return "", false
+	}
+	return string(src[start:end]), true
 }
 
 func isExported(name, ext string) bool {
@@ -353,7 +377,11 @@ func pythonNodeDoc(node *sitter.Node, src []byte) string {
 		if str == nil {
 			return ""
 		}
-		return pythonDocText(string(src[str.StartByte():str.EndByte()]))
+		raw, ok := nodeText(src, str)
+		if !ok {
+			return ""
+		}
+		return pythonDocText(raw)
 	}
 	return ""
 }

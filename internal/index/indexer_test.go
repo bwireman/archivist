@@ -77,6 +77,31 @@ func TestIndexSymlinkedRoot(t *testing.T) {
 	}
 }
 
+func TestIndexSkipsSymlinkedFile(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	writeFile(t, outside, "secret.go", "package secret\n\nfunc Secret() {}\n")
+	writeFile(t, root, "foo.go", "package foo\n\nfunc Bar() {}\n")
+	if err := os.Symlink(filepath.Join(outside, "secret.go"), filepath.Join(root, "secret.go")); err != nil {
+		t.Fatal(err)
+	}
+	idx, st := newIndexer(t, root)
+	if _, err := idx.Index(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	syms, err := st.SymbolsForFile("", "secret.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(syms) != 0 {
+		t.Fatalf("symlink indexed: %+v", syms)
+	}
+	kept, err := st.SymbolsForFile("", "foo.go")
+	if err != nil || len(kept) == 0 {
+		t.Fatalf("real file missing: %+v err=%v", kept, err)
+	}
+}
+
 func TestIndexGleamCodeMap(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "src/mod.gleam", "pub fn main() { Nil }\n")

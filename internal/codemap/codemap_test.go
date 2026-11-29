@@ -2,10 +2,27 @@ package codemap
 
 import (
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/bwireman/archivist/internal/store"
 )
+
+func TestExtractConcurrent(t *testing.T) {
+	const src = "package p\n\nfunc Foo() {}\n"
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, err := Extract("a.go", src)
+			if err != nil || len(res.Symbols) == 0 {
+				t.Errorf("extract err=%v symbols=%d", err, len(res.Symbols))
+			}
+		}()
+	}
+	wg.Wait()
+}
 
 func TestExtractGleamTopLevel(t *testing.T) {
 	src := `import gleam/option.{None, Some}
