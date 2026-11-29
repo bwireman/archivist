@@ -162,7 +162,7 @@ require_golden() {
   fi
   echo "golden: $db" >&2
   if ! (cd "$root" && EFFICACY_DB="$db" go test ./internal/efficacy/ -run '^TestGoldenFactsOnDB$' -count=1); then
-    echo "efficacy-run.sh: $db is missing notebook-transfer on an accepted rule or decision" >&2
+    echo "efficacy-run.sh: $db failed the golden check" >&2
     return 1
   fi
   golden_ok=$db

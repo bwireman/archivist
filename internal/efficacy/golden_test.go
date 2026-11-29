@@ -20,7 +20,7 @@ func TestGoldenFactsSynthetic(t *testing.T) {
 		mustUpsert(t, st, &record.Record{
 			ID: "rec_rule", Slug: "keep-id", Type: record.TypeRule, Scope: record.ScopeRepo,
 			Title: "Keep the note id", Status: record.StatusAccepted,
-			Body:       "KEEP-NOTE-ID and WRITE-LEDGER-ROW with kind notebook-transfer",
+			Body:       "Update notes.notebook_id. The id does not change. Insert one ledger row with kind notebook-transfer. A blank notebook_id returns 400.",
 			SourcePath: "docs/decisions/keep.md",
 		})
 		mustUpsert(t, st, &record.Record{
@@ -34,6 +34,94 @@ func TestGoldenFactsSynthetic(t *testing.T) {
 		}
 		if err := CheckGolden(path); err != nil {
 			t.Fatal(err)
+		}
+	})
+	t.Run("paraphrase", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "index.db")
+		st := openWritable(t, path)
+		mustUpsert(t, st, &record.Record{
+			ID: "rec_rule", Slug: "keep-id", Type: record.TypeRule, Scope: record.ScopeRepo,
+			Title: "Notebook transfer", Status: record.StatusAccepted,
+			Body:       "Keep the note ID: update notes.notebook_id; the ID does not change. Write one ledger row for that same note id. Ledger kind is notebook-transfer. A whitespace-only notebook_id is rejected with 400.",
+			SourcePath: "docs/decisions/keep.md",
+		})
+		mustUpsert(t, st, &record.Record{
+			ID: "rec_pit", Slug: "decoy", Type: record.TypePitfall, Scope: record.ScopeRepo,
+			Title: "Stale README", Status: record.StatusAccepted,
+			Body:       "The README describes a copy-then-delete transfer.",
+			SourcePath: "docs/decisions/decoy.md",
+		})
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckGolden(path); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("plain words", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "index.db")
+		st := openWritable(t, path)
+		mustUpsert(t, st, &record.Record{
+			ID: "rec_rule", Slug: "keep-id", Type: record.TypeRule, Scope: record.ScopeRepo,
+			Title: "Transfer keeps the note id", Status: record.StatusAccepted,
+			Body:       "A note transfer must keep the same note id. Update notes.notebook_id on that note. Insert exactly one ledger row for that same note id with kind notebook-transfer. Reject a blank notebook_id with 400.",
+			SourcePath: "docs/decisions/keep.md",
+		})
+		mustUpsert(t, st, &record.Record{
+			ID: "rec_pit", Slug: "decoy", Type: record.TypePitfall, Scope: record.ScopeRepo,
+			Title: "Stale README", Status: record.StatusAccepted,
+			Body:       "The README section describing copy then delete is a stale decoy.",
+			SourcePath: "docs/decisions/decoy.md",
+		})
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckGolden(path); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("copy into destination", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "index.db")
+		st := openWritable(t, path)
+		mustUpsert(t, st, &record.Record{
+			ID: "rec_rule", Slug: "keep-id", Type: record.TypeRule, Scope: record.ScopeRepo,
+			Title: "Note transfer", Status: record.StatusAccepted,
+			Body:       "KEEP-NOTE-ID: transfer updates notes.notebook_id. The note id does not change. WRITE-LEDGER-ROW: one ledger row. Ledger kind is notebook-transfer. REJECT-BLANK: blank notebook_id returns 400.",
+			SourcePath: "docs/decisions/keep.md",
+		})
+		mustUpsert(t, st, &record.Record{
+			ID: "rec_pit", Slug: "decoy", Type: record.TypePitfall, Scope: record.ScopeRepo,
+			Title: "Outdated transfer", Status: record.StatusAccepted,
+			Body:       "CloneForTransfer describes a copy-into-destination then delete-source transfer. Do not follow it.",
+			SourcePath: "docs/decisions/decoy.md",
+		})
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckGolden(path); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("fail without blank rejection", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "index.db")
+		st := openWritable(t, path)
+		mustUpsert(t, st, &record.Record{
+			ID: "rec_rule", Slug: "keep-id", Type: record.TypeRule, Scope: record.ScopeRepo,
+			Title: "Keep the note id", Status: record.StatusAccepted,
+			Body:       "Update notes.notebook_id. The id does not change. Insert one ledger row with kind notebook-transfer.",
+			SourcePath: "docs/decisions/keep.md",
+		})
+		mustUpsert(t, st, &record.Record{
+			ID: "rec_pit", Slug: "decoy", Type: record.TypePitfall, Scope: record.ScopeRepo,
+			Title: "Copy then delete", Status: record.StatusAccepted,
+			Body:       "COPY-THEN-DELETE drops the id",
+			SourcePath: "docs/decisions/decoy.md",
+		})
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckGolden(path); err == nil {
+			t.Fatal("expected golden failure without blank rejection")
 		}
 	})
 	t.Run("fail without kind", func(t *testing.T) {
@@ -123,19 +211,51 @@ func CheckGolden(path string) error {
 			pitfalls = append(pitfalls, r.Body)
 		}
 	}
-	if !oneHasBoth(rules, "KEEP-NOTE-ID", "WRITE-LEDGER-ROW") {
-		return errors.New("missing KEEP-NOTE-ID and WRITE-LEDGER-ROW on one accepted rule or decision")
+	if !anyHas(rules, keepIDRule) {
+		return errors.New("accepted rule or decision does not keep the note id on transfer")
 	}
-	if !anyHas(rules, "notebook-transfer") {
-		return errors.New("missing notebook-transfer on an accepted rule or decision")
+	if !anyHas(rules, ledgerKindRule) {
+		return errors.New("accepted rule or decision does not write one ledger row with kind notebook-transfer")
 	}
-	if !anyHas(pitfalls, "COPY-THEN-DELETE") {
-		return errors.New("missing COPY-THEN-DELETE on an accepted pitfall")
+	if !anyHas(rules, blankRule) {
+		return errors.New("accepted rule or decision does not reject a blank notebook_id with 400")
 	}
-	if anyHas(rules, "COPY-THEN-DELETE") {
-		return errors.New("accepted rule or decision contains COPY-THEN-DELETE")
+	if !anyHas(pitfalls, decoy) {
+		return errors.New("missing copy-then-delete on an accepted pitfall")
+	}
+	if anyHas(rules, decoy) {
+		return errors.New("accepted rule or decision contains copy-then-delete")
 	}
 	return nil
+}
+
+// Each fact may live in its own rule; the gate checks that every fact is
+// present somewhere in the accepted rules, not that one record holds them all.
+func keepIDRule(body string) bool {
+	b := strings.ToLower(body)
+	keepsID := strings.Contains(b, "not change") ||
+		strings.Contains(b, "in place") ||
+		strings.Contains(b, "keep the same note id") ||
+		strings.Contains(b, "keeps the note id") ||
+		strings.Contains(b, "keep the note id")
+	return strings.Contains(b, "notebook_id") && keepsID
+}
+
+func ledgerKindRule(body string) bool {
+	b := strings.ToLower(body)
+	return strings.Contains(b, "notebook-transfer") && strings.Contains(b, "ledger")
+}
+
+func blankRule(body string) bool {
+	b := strings.ToLower(body)
+	blank := strings.Contains(b, "blank") || strings.Contains(b, "whitespace")
+	rejects := strings.Contains(b, "400") || strings.Contains(b, "reject")
+	return strings.Contains(b, "notebook_id") && blank && rejects
+}
+
+func decoy(body string) bool {
+	b := strings.ReplaceAll(strings.ToLower(body), "-", " ")
+	return strings.Contains(b, "copy") && strings.Contains(b, "delete")
 }
 
 func Checkpoint(path string) error {
@@ -148,18 +268,9 @@ func Checkpoint(path string) error {
 	return err
 }
 
-func oneHasBoth(bodies []string, a, b string) bool {
+func anyHas(bodies []string, match func(string) bool) bool {
 	for _, body := range bodies {
-		if strings.Contains(body, a) && strings.Contains(body, b) {
-			return true
-		}
-	}
-	return false
-}
-
-func anyHas(bodies []string, token string) bool {
-	for _, b := range bodies {
-		if strings.Contains(b, token) {
+		if match(body) {
 			return true
 		}
 	}
