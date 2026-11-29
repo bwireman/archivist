@@ -21,6 +21,12 @@ func ListFiles(root string, cfg *config.Config) ([]string, error) {
 		if err != nil {
 			return err
 		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if d.IsDir() {
 			if filter.SkipDir(path) {
 				return filepath.SkipDir

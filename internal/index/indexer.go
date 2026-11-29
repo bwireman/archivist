@@ -221,6 +221,9 @@ func (idx *Indexer) walkFiles(root string, fn func(rel, abs string) error) error
 			return err
 		}
 		if d.Type()&fs.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if d.IsDir() {
