@@ -76,6 +76,6 @@ Claude Code uses one MCP server. It reads `~/.archivist/archive.db`. Pass `check
 | `add-map` | Packages and how they connect |
 | `add-pitfall` | Confirmed gotcha |
 
-Initialize `instructions` are the consult, cite, ask, record, link, and review rule templates, so MCP-only hosts still look things up, cite a record that changed the work, ask when a choice or preference is unsettled, write a short record when a later session would look it up, link a record in another checkout when it would help, and review the archive when one is due.
+Initialize `instructions` are the consult, cite, ask, record, link, and review rule templates, so MCP-only hosts still look things up, cite a record that changed the work, ask when a choice or preference is unsettled, write a short record when a later session would look it up, link a record in another checkout when it would help, allow a record edge to name another record in this checkout, and review the archive when one is due.
 
 Tool output is JSON, the same shape as CLI `--json`. The default is a short card: search includes a snippet, cosine, applies_to, and superseded_by, and get keeps the body while dropping hash, timestamps, provenance, and source path. Call `get` for the body. `full` and `--full` restore every stored field. Without MCP, use `archivist search`, `archivist cite`, `archivist trace`, and `archivist review`. The generated `docs/archive/` tree is an optional export when `records.write_docs` is true, not the live archive.

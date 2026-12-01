@@ -168,11 +168,27 @@ require_golden() {
   golden_ok=$db
 }
 
+require_links() {
+  local db
+  db=$(realpath "$1")
+  if [ "${links_ok:-}" = "$db" ]; then
+    return 0
+  fi
+  echo "links: $db" >&2
+  if ! (cd "$root" && EFFICACY_DB="$db" go test ./internal/efficacy/ -run '^TestLinksOnDB$' -count=1); then
+    echo "efficacy-run.sh: $db has no record link" >&2
+    return 1
+  fi
+  links_ok=$db
+}
+
 run_turn() {
   local name=$1 prompt=$2 project=$3
   local out="$R/$name.json"
   local -a cmd
-  cmd=(agent --print --force --trust --sandbox disabled --workspace "$project" --output-format json)
+  # Sandbox the agent. The arm root is a second workspace root so ./bin/archivist
+  # can still write fixture HOME, which sits next to the project, not inside it.
+  cmd=(agent --print --trust --sandbox enabled --workspace "$project" --add-dir "$(efficacy_root)" --output-format json)
   if [ -n "${EFFICACY_MODEL:-}" ]; then
     cmd+=(--model "$EFFICACY_MODEL")
   fi
@@ -308,7 +324,7 @@ Write plan files only in $(efficacy_fixture_plans). Do not use ~ for that direct
     if [ ! -f "$R/seed.db" ]; then
       echo "efficacy-run.sh: seed did not copy $R/seed.db" >&2
       golden_code=1
-    elif require_golden "$R/seed.db"; then
+    elif require_golden "$R/seed.db" && require_links "$R/seed.db"; then
       "$root/scripts/efficacy-snapshot.sh" "$R" || golden_code=$?
     else
       golden_code=1
@@ -331,7 +347,60 @@ for arm in "${arms[@]}"; do
       exit 1
     }
     require_golden "$snap_db"
+    require_links "$snap_db"
   fi
   run_arm "$arm"
 done
+
+judge_solutions() {
+  local arm have=0
+  for arm in with plan control; do
+    if [ -s "$R/$arm.patch" ]; then
+      have=1
+    fi
+  done
+  if [ "$have" -eq 0 ]; then
+    return 0
+  fi
+  "$root/scripts/efficacy-review-prompt.sh" "$R" >"$R/review-prompt.sha"
+  local prompt
+  prompt=$(cat "$R/review-prompt.txt")
+  session=$(new_agent) || return 1
+  printf '%s\n' "$session" >"$R/review-agent.txt"
+  echo "agent review $session" >&2
+  "$root/scripts/efficacy-wall.sh" "$R" review start
+  run_turn review "$prompt" "$R"
+  "$root/scripts/efficacy-wall.sh" "$R" review end
+  python3 - "$R/review.json" "$R/review.md" <<'PY'
+import json, pathlib, sys
+src, dest = sys.argv[1:]
+raw = pathlib.Path(src).read_text(errors="replace")
+text = ""
+try:
+    obj = json.loads(raw)
+except ValueError:
+    obj = None
+def walk(o):
+    global text
+    if isinstance(o, dict):
+        for k in ("result", "text", "content"):
+            v = o.get(k)
+            if isinstance(v, str) and len(v) > len(text):
+                text = v
+        for v in o.values():
+            walk(v)
+    elif isinstance(o, list):
+        for v in o:
+            walk(v)
+if obj is not None:
+    walk(obj)
+if not text.strip():
+    text = raw
+pathlib.Path(dest).write_text(text if text.endswith("\n") else text + "\n")
+PY
+  echo "review: $R/review.md" >&2
+  cat "$R/review.md"
+}
+
+judge_solutions
 echo "efficacy-run: $R"

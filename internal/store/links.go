@@ -221,7 +221,10 @@ func normalizeLink(primary string, link Link) (Link, error) {
 	if err != nil {
 		return Link{}, err
 	}
-	if from == to {
+	if link.Kind == LinkRecord && link.FromID == link.ToID {
+		return Link{}, errors.New("record links: cannot link a record to itself")
+	}
+	if from == to && link.Kind != LinkRecord {
 		return Link{}, errors.New("record links: checkout cannot link to itself")
 	}
 	link.ToRoot = to

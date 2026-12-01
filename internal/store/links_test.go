@@ -86,9 +86,25 @@ func TestLinkRoundTrip(t *testing.T) {
 		t.Fatalf("after unlink %#v", list)
 	}
 
-	err = st.InsertLink(primary, store.Link{Kind: store.LinkRecord, FromID: local, ToRoot: primary, ToID: remote})
+	other := openLinkedCheckout(t, st, "rec_other", primary)
+	if err := st.InsertLink(primary, store.Link{Kind: store.LinkRecord, FromID: local, ToRoot: primary, ToID: other}); err != nil {
+		t.Fatal(err)
+	}
+	err = st.InsertLink(primary, store.Link{Kind: store.LinkRecord, FromID: local, ToRoot: primary, ToID: local})
+	if err == nil || !strings.Contains(err.Error(), "cannot link a record to itself") {
+		t.Fatalf("same record: %v", err)
+	}
+	err = st.InsertLink(primary, store.Link{Kind: store.LinkRecord, FromID: local, ToRoot: peer, ToID: local})
+	if err == nil || !strings.Contains(err.Error(), "cannot link a record to itself") {
+		t.Fatalf("same record other checkout: %v", err)
+	}
+	err = st.InsertLink(primary, store.Link{Kind: store.LinkPin, ToRoot: primary, ToID: other})
 	if err == nil || !strings.Contains(err.Error(), "cannot link to itself") {
-		t.Fatalf("self-link: %v", err)
+		t.Fatalf("pin self-checkout: %v", err)
+	}
+	err = st.InsertLink(primary, store.Link{Kind: store.LinkRepo, FromID: local, ToRoot: primary})
+	if err == nil || !strings.Contains(err.Error(), "cannot link to itself") {
+		t.Fatalf("repo self-checkout: %v", err)
 	}
 	err = st.InsertLink(primary, store.Link{Kind: store.LinkRecord, FromID: local, ToRoot: peer, ToID: "rec_absent"})
 	if err == nil || !strings.Contains(err.Error(), "not found") {

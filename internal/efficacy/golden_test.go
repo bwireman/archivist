@@ -171,6 +171,95 @@ func TestGoldenFactsOnDB(t *testing.T) {
 	}
 }
 
+func TestLinkCheckSynthetic(t *testing.T) {
+	t.Run("pass", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "index.db")
+		st := openWritable(t, path)
+		primary := t.TempDir()
+		peer := t.TempDir()
+		mustUpsert(t, st, &record.Record{
+			ID: "rec_local", Slug: "local", Type: record.TypeRule, Scope: record.ScopeRepo,
+			Title: "Local transfer", Status: record.StatusAccepted, Body: "transfer rule",
+			SourcePath: "docs/local.md", Checkout: primary,
+		})
+		mustUpsert(t, st, &record.Record{
+			ID: "rec_remote", Slug: "remote", Type: record.TypeRule, Scope: record.ScopeRepo,
+			Title: "Peer transfer", Status: record.StatusAccepted, Body: "peer transfer rule",
+			SourcePath: "docs/remote.md", Checkout: peer,
+		})
+		if err := st.InsertLink(primary, store.Link{Kind: store.LinkRecord, FromID: "rec_local", ToRoot: peer, ToID: "rec_remote"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckLinks(path); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("pass same checkout", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "index.db")
+		st := openWritable(t, path)
+		primary := t.TempDir()
+		mustUpsert(t, st, &record.Record{
+			ID: "rec_pit", Slug: "decoy", Type: record.TypePitfall, Scope: record.ScopeRepo,
+			Title: "Copy then delete", Status: record.StatusAccepted, Body: "COPY-THEN-DELETE drops the id",
+			SourcePath: "docs/decisions/decoy.md", Checkout: primary,
+		})
+		mustUpsert(t, st, &record.Record{
+			ID: "rec_rule", Slug: "keep-id", Type: record.TypeRule, Scope: record.ScopeRepo,
+			Title: "Keep the note id", Status: record.StatusAccepted, Body: "transfer rule",
+			SourcePath: "docs/decisions/keep.md", Checkout: primary,
+		})
+		if err := st.InsertLink(primary, store.Link{Kind: store.LinkRecord, FromID: "rec_pit", ToRoot: primary, ToID: "rec_rule"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckLinks(path); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("fail without record link", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "index.db")
+		st := openWritable(t, path)
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckLinks(path); err == nil {
+			t.Fatal("expected link failure with no record link")
+		}
+	})
+}
+
+func TestLinksOnDB(t *testing.T) {
+	path := envPath(t, "EFFICACY_DB")
+	if err := CheckLinks(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// CheckLinks requires at least one record-kind edge: a local record that points
+// at the same topic in another checkout.
+func CheckLinks(path string) error {
+	st, err := store.OpenReadOnly(path)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	edges, err := st.ListLinks()
+	if err != nil {
+		return err
+	}
+	for _, e := range edges {
+		if e.Kind == store.LinkRecord && e.FromID != "" && e.ToID != "" {
+			return nil
+		}
+	}
+	return errors.New("no record link from a local record to another checkout")
+}
+
 func TestCheckpointWAL(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "index.db")
 	st := openWritable(t, path)

@@ -238,6 +238,39 @@ func TestRepoLinkFindsSymlinkCheckout(t *testing.T) {
 	}
 }
 
+func TestFollowSameCheckoutRecord(t *testing.T) {
+	primary := t.TempDir()
+	repo := openFollowDB(t)
+	seedFollow(t, repo, "rec_local", "local topic", primary)
+	seedFollow(t, repo, "rec_other", "other topic", primary)
+	if err := repo.InsertLink(primary, store.Link{Kind: store.LinkRecord, FromID: "rec_local", ToRoot: primary, ToID: "rec_other"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := retrieve.Follow(context.Background(), &retrieve.Engine{Repo: repo, Checkout: primary}, nil, retrieve.Options{Query: "other", TopK: 1}, []retrieve.Result{
+		{Record: &record.Record{ID: "rec_local"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Kind != store.LinkRecord || got[0].Record == nil || got[0].Record.ID != "rec_other" {
+		t.Fatalf("search %#v", got)
+	}
+	from, err := retrieve.LinksForRecord(repo, &record.Record{ID: "rec_local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(from) != 1 || from[0].Record == nil || from[0].Record.ID != "rec_other" {
+		t.Fatalf("get from %#v", from)
+	}
+	to, err := retrieve.LinksForRecord(repo, &record.Record{ID: "rec_other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(to) != 0 {
+		t.Fatalf("get target %#v", to)
+	}
+}
+
 func openFollowDB(t *testing.T) *store.Store {
 	t.Helper()
 	db, err := store.Open(filepath.Join(t.TempDir(), "archive.db"))
