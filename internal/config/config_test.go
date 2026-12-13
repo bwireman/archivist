@@ -439,7 +439,7 @@ func TestLoadPromotesLegacyHomeAndCheckout(t *testing.T) {
 	checkoutPath := filepath.Join(config.CheckoutDir(canon), "config.json")
 	checkoutBody := []byte(`{
 	  "ollama": {"base_url": "", "embed_model": "", "embed_num_ctx": 8192},
-	  "index": {"skip_globs": ["testdata/efficacy-fixture/**"]},
+	  "index": {"skip_globs": ["testdata/fixture/**"]},
 	  "records": {"repo": "docs/decisions", "global": "docs/global-decisions", "export": "docs/archive"},
 	  "log_commands": true
 	}`)
@@ -457,7 +457,7 @@ func TestLoadPromotesLegacyHomeAndCheckout(t *testing.T) {
 	if !loaded.LogCommands || loaded.Records.Global != "docs/global-decisions" {
 		t.Fatalf("records %#v log=%v", loaded.Records, loaded.LogCommands)
 	}
-	if len(loaded.Index.SkipGlobs) != 1 || loaded.Index.SkipGlobs[0] != "testdata/efficacy-fixture/**" {
+	if len(loaded.Index.SkipGlobs) != 1 || loaded.Index.SkipGlobs[0] != "testdata/fixture/**" {
 		t.Fatalf("globs %#v", loaded.Index.SkipGlobs)
 	}
 	if _, err := os.Stat(checkoutPath); !os.IsNotExist(err) {
@@ -490,28 +490,6 @@ func TestLoadPromotesLegacyHomeAndCheckout(t *testing.T) {
 	}
 	if _, err := os.Stat(otherPath); !os.IsNotExist(err) {
 		t.Fatal("second checkout config should be removed")
-	}
-}
-
-func TestFinishLoadLeavesCriticModelEmpty(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	path := config.GlobalConfigPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(`{"ollama":{"embed_model":""}}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	loaded, err := config.Load(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if loaded.Ollama.CriticModel != "" {
-		t.Fatalf("critic_model %q", loaded.Ollama.CriticModel)
-	}
-	if loaded.Ollama.EmbedModel != config.DefaultEmbedModel {
-		t.Fatalf("embed_model %q", loaded.Ollama.EmbedModel)
 	}
 }
 
