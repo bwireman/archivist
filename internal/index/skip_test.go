@@ -35,3 +35,33 @@ func TestSkipRelUsesGitignore(t *testing.T) {
 		t.Fatal("keep.go should be read")
 	}
 }
+
+func TestSkipDirSkipsGitDataIgnoredAndExport(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("vendor/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{".git", ".archivist", "vendor", "keep", "docs/archive", "docs/keep"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var none *index.Filter
+	if none.SkipDir(root) || none.SkipFile("keep.go") {
+		t.Fatal("nil filter skips nothing")
+	}
+	f, err := index.NewFilter(root, config.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{".git", ".archivist", "vendor", "docs/archive"} {
+		if !f.SkipDir(filepath.Join(root, dir)) {
+			t.Fatalf("expected skip %s", dir)
+		}
+	}
+	for _, dir := range []string{"keep", "docs/keep"} {
+		if f.SkipDir(filepath.Join(root, dir)) {
+			t.Fatalf("did not expect skip %s", dir)
+		}
+	}
+}

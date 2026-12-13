@@ -161,6 +161,13 @@ func pathFromDiffFileLine(rest string) string {
 	if i := strings.IndexByte(rest, '\t'); i >= 0 {
 		rest = rest[:i]
 	}
+	if strings.HasPrefix(rest, "\"") {
+		unquoted, _, ok := splitQuoted(rest)
+		if !ok {
+			return ""
+		}
+		rest = unquoted
+	}
 	if rest == "/dev/null" || rest == "dev/null" {
 		return ""
 	}
@@ -218,22 +225,48 @@ func splitQuoted(s string) (string, string, bool) {
 		return "", s, false
 	}
 	var b strings.Builder
-	escaped := false
 	for i := 1; i < len(s); i++ {
 		c := s[i]
-		if escaped {
-			b.WriteByte(c)
-			escaped = false
-			continue
-		}
-		if c == '\\' {
-			escaped = true
-			continue
-		}
 		if c == '"' {
 			return b.String(), s[i+1:], true
 		}
-		b.WriteByte(c)
+		if c != '\\' {
+			b.WriteByte(c)
+			continue
+		}
+		if i+1 >= len(s) {
+			return "", s, false
+		}
+		i++
+		switch s[i] {
+		case '\\', '"':
+			b.WriteByte(s[i])
+		case 'n':
+			b.WriteByte('\n')
+		case 't':
+			b.WriteByte('\t')
+		case 'a':
+			b.WriteByte('\a')
+		case 'b':
+			b.WriteByte('\b')
+		case 'f':
+			b.WriteByte('\f')
+		case 'r':
+			b.WriteByte('\r')
+		case 'v':
+			b.WriteByte('\v')
+		default:
+			if s[i] < '0' || s[i] > '7' {
+				b.WriteByte(s[i])
+				continue
+			}
+			val := int(s[i] - '0')
+			for n := 0; n < 2 && i+1 < len(s) && s[i+1] >= '0' && s[i+1] <= '7'; n++ {
+				i++
+				val = val*8 + int(s[i]-'0')
+			}
+			b.WriteByte(byte(val))
+		}
 	}
 	return "", s, false
 }

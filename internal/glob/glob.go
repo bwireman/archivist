@@ -29,40 +29,48 @@ func MatchAnyPattern(path string, patterns []string) bool {
 	return false
 }
 
+// matchDoubleStar matches ** across directories. Each ** is a whole path
+// segment and may match zero or more segments, including another ** later
+// in the same pattern. * inside a segment still does not cross slashes.
 func matchDoubleStar(path, pattern string) bool {
-	parts := strings.SplitN(pattern, "**", 2)
-	if len(parts) != 2 {
-		return false
-	}
-	prefix := strings.TrimSuffix(parts[0], "/")
-	suffix := strings.TrimPrefix(parts[1], "/")
-	rest := path
-	if prefix != "" {
-		if path == prefix {
-			rest = ""
-		} else if strings.HasPrefix(path, prefix+"/") {
-			rest = path[len(prefix)+1:]
-		} else {
-			return false
-		}
-	}
-	if suffix == "" {
-		return true
-	}
-	if matched, _ := filepath.Match(suffix, rest); matched {
-		return true
-	}
-	return matchBaseGlob(suffix, path)
+	return matchParts(splitPath(path), splitPath(pattern))
 }
 
-func matchBaseGlob(pattern, path string) bool {
-	if matched, _ := filepath.Match(pattern, filepath.Base(path)); matched {
-		return true
+func splitPath(s string) []string {
+	s = strings.Trim(s, "/")
+	if s == "" {
+		return nil
 	}
-	if strings.Contains(pattern, "/") {
-		if matched, _ := filepath.Match(pattern, path); matched {
+	return strings.Split(s, "/")
+}
+
+func matchParts(path, pat []string) bool {
+	for len(pat) > 0 {
+		if pat[0] != "**" {
+			if len(path) == 0 {
+				return false
+			}
+			ok, err := filepath.Match(pat[0], path[0])
+			if err != nil || !ok {
+				return false
+			}
+			path = path[1:]
+			pat = pat[1:]
+			continue
+		}
+		pat = pat[1:]
+		for len(pat) > 0 && pat[0] == "**" {
+			pat = pat[1:]
+		}
+		if len(pat) == 0 {
 			return true
 		}
+		for i := 0; i <= len(path); i++ {
+			if matchParts(path[i:], pat) {
+				return true
+			}
+		}
+		return false
 	}
-	return false
+	return len(path) == 0
 }

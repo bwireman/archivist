@@ -3,6 +3,7 @@ package record
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -117,10 +118,9 @@ func Serialize(r *Record) string {
 		fmt.Fprintf(&b, "provenance_commit: %s\n", r.ProvenanceCommit)
 	}
 	b.WriteString("---\n\n")
+	// Trim before the newline so trailing space is not treated as already terminated.
 	b.WriteString(strings.TrimSpace(r.Body))
-	if !strings.HasSuffix(r.Body, "\n") {
-		b.WriteByte('\n')
-	}
+	b.WriteByte('\n')
 	return b.String()
 }
 
@@ -172,10 +172,14 @@ func splitYAMLLine(line string) (string, string, bool) {
 }
 
 func unquoteYAML(s string) string {
-	if len(s) >= 2 {
-		if (s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'') {
-			return s[1 : len(s)-1]
+	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+		if u, err := strconv.Unquote(s); err == nil {
+			return u
 		}
+		return s[1 : len(s)-1]
+	}
+	if len(s) >= 2 && s[0] == '\'' && s[len(s)-1] == '\'' {
+		return s[1 : len(s)-1]
 	}
 	return s
 }

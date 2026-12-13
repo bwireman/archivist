@@ -515,6 +515,112 @@ func TestWorkerSkipsStaleFileVector(t *testing.T) {
 	}
 }
 
+func TestWorkerFileEmbedFailureStaysQueued(t *testing.T) {
+	st := openStore(t)
+	queueJar(t, st)
+	w := &Worker{
+		Stores: []*store.Store{st},
+		Model:  "test",
+		Embedder: embedFunc(func(_ context.Context, text string) ([]float32, error) {
+			if strings.Contains(text, "Seal") {
+				return nil, errors.New("boom")
+			}
+			return []float32{1, 0, 0, 0}, nil
+		}),
+	}
+	n, err := w.Run(context.Background(), WorkerOptions{Once: true, Concurrency: 1})
+	if err == nil || n != 0 {
+		t.Fatalf("embedded %d err %v", n, err)
+	}
+	item, ok, err := st.FileEmbedQueueItem("/checkout", "jar.go")
+	if err != nil || !ok || item.Attempts != 1 || item.LastError != "boom" {
+		t.Fatalf("queue %+v ok %v err %v", item, ok, err)
+	}
+	if _, found, err := st.FileVectorHash("/checkout", "jar.go"); err != nil || found {
+		t.Fatalf("vector found=%v err=%v", found, err)
+	}
+}
+
+func TestWorkerFileEmbedGiveupDropsQueue(t *testing.T) {
+	st := openStore(t)
+	queueJar(t, st)
+	for range 4 {
+		if err := st.FailFileQueueItem("/checkout", "jar.go", "boom"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	live, ok, err := st.FileEmbedQueueItem("/checkout", "jar.go")
+	if err != nil || !ok || live.Attempts != 4 {
+		t.Fatalf("attempts %+v ok %v err %v", live, ok, err)
+	}
+	w := &Worker{
+		Stores: []*store.Store{st},
+		Model:  "test",
+		Embedder: embedFunc(func(context.Context, string) ([]float32, error) {
+			return nil, errors.New("boom")
+		}),
+	}
+	committed, err := w.processFile(context.Background(), st, live)
+	if err != nil || committed {
+		t.Fatalf("committed %v err %v", committed, err)
+	}
+	depth, err := st.FileQueueDepth()
+	if err != nil || depth != 0 {
+		t.Fatalf("queue %d err %v", depth, err)
+	}
+	gave, err := st.FileEmbedGiveups()
+	if err != nil || len(gave) != 1 || gave[0].Path != "jar.go" || gave[0].Error != "boom" {
+		t.Fatalf("giveups %+v err %v", gave, err)
+	}
+}
+
+func TestWorkerDropsFileWithNoSymbols(t *testing.T) {
+	st := openStore(t)
+	if err := st.ReplaceFileMap(store.FileRecord{
+		Checkout: "/checkout", Path: "empty.go", ContentHash: "h", IndexedAt: time.Now().UTC(),
+	}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EnqueueFileEmbed("/checkout", "empty.go", "anything"); err != nil {
+		t.Fatal(err)
+	}
+	w := &Worker{
+		Stores: []*store.Store{st},
+		Model:  "test",
+		Embedder: embedFunc(func(context.Context, string) ([]float32, error) {
+			return nil, errors.New("should not embed")
+		}),
+	}
+	committed, err := w.processFile(context.Background(), st, store.FileQueueItem{
+		Checkout: "/checkout", Path: "empty.go", TextHash: "anything",
+	})
+	if err != nil || committed {
+		t.Fatalf("committed %v err %v", committed, err)
+	}
+	depth, err := st.FileQueueDepth()
+	if err != nil || depth != 0 {
+		t.Fatalf("queue %d err %v", depth, err)
+	}
+}
+
+func queueJar(t *testing.T, st *store.Store) {
+	t.Helper()
+	if err := st.ReplaceFileMap(store.FileRecord{
+		Checkout: "/checkout", Path: "jar.go", ContentHash: "h", IndexedAt: time.Now().UTC(),
+	}, []store.Symbol{{
+		Name: "Seal", Kind: "function_declaration", Line: 1, Exported: true,
+	}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	syms, err := st.SymbolsForFile("/checkout", "jar.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EnqueueFileEmbed("/checkout", "jar.go", index.FileEmbedHash(index.FileEmbedText("jar.go", syms))); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func upsertQueued(t *testing.T, st *store.Store, id, title string) {
 	t.Helper()
 	rec := &record.Record{

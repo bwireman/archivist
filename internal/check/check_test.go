@@ -181,6 +181,38 @@ func TestRelatedFeatureAndDecisionByAppliesTo(t *testing.T) {
 	}
 }
 
+func TestPathsFromDiffUnquotesSpacesAndOctal(t *testing.T) {
+	diff := "" +
+		"diff --git \"a/internal/my file.go\" \"b/internal/my file.go\"\n" +
+		"--- \"a/internal/my file.go\"\n" +
+		"+++ \"b/internal/my file.go\"\n" +
+		"diff --git \"a/docs/old name.md\" \"b/docs/new name.md\"\n" +
+		"--- \"a/docs/old name.md\"\n" +
+		"+++ \"b/docs/new name.md\"\n" +
+		"diff --git \"a/caf\\303\\251.go\" \"b/caf\\303\\251.go\"\n" +
+		"--- \"a/caf\\303\\251.go\"\n" +
+		"+++ \"b/caf\\303\\251.go\"\n" +
+		"diff --git \"a/say \\\"hi\\\".go\" \"b/say \\\"hi\\\".go\"\n" +
+		"--- \"a/not closed\n"
+
+	got := pathsFromDiff(diff)
+	want := map[string]bool{
+		"internal/my file.go": true,
+		"docs/old name.md":    true,
+		"docs/new name.md":    true,
+		"café.go":             true,
+		`say "hi".go`:         true,
+	}
+	if len(got) != len(want) {
+		t.Fatalf("paths %q", got)
+	}
+	for _, p := range got {
+		if !want[p] {
+			t.Fatalf("unexpected path %q in %q", p, got)
+		}
+	}
+}
+
 func TestSplitPathList(t *testing.T) {
 	got := SplitPathList("internal/store/fts.go, internal/mcp/server.go\ninternal/check/check.go")
 	if len(got) != 3 {
