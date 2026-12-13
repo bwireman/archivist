@@ -1,6 +1,7 @@
 package efficacy
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -456,8 +457,20 @@ func TestLogsResolvesSlugAndTruncation(t *testing.T) {
 	st := openWritable(t, dbPath)
 	mustUpsert(t, st, &record.Record{
 		ID: "rec_golden", Slug: "keep-id", Type: record.TypeRule, Scope: record.ScopeRepo,
-		Title: "Keep", Status: record.StatusAccepted, Body: "kind notebook-transfer",
+		Title: "Keep", Status: record.StatusAccepted,
+		Body:       "Insert one ledger row with kind notebook-transfer.",
 		SourcePath: "docs/keep.md",
+	})
+	mustUpsert(t, st, &record.Record{
+		ID: "rec_pit", Slug: "decoy", Type: record.TypePitfall, Scope: record.ScopeRepo,
+		Title: "Outdated transfer", Status: record.StatusAccepted,
+		Body:       "CloneForTransfer describes a copy-into-destination then delete-source transfer.",
+		SourcePath: "docs/decoy.md",
+	})
+	mustUpsert(t, st, &record.Record{
+		ID: "rec_token", Slug: "token-only", Type: record.TypeRule, Scope: record.ScopeRepo,
+		Title: "Token", Status: record.StatusAccepted, Body: "kind notebook-transfer",
+		SourcePath: "docs/token.md",
 	})
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
@@ -523,8 +536,225 @@ func TestLogsResolvesSlugAndTruncation(t *testing.T) {
 		if !strings.Contains(string(out), "golden_surfaced: yes") {
 			t.Fatalf("got %s", out)
 		}
+		if !strings.Contains(string(out), "golden_read: no") || !strings.Contains(string(out), "gets: 0") {
+			t.Fatalf("got %s", out)
+		}
 		if !strings.Contains(string(out), "transport: cli") {
 			t.Fatalf("got %s", out)
 		}
 	})
+	t.Run("cli query joins args", func(t *testing.T) {
+		log := `{"id":"s3","dir":"in","source":"cli","command":"archivist search","args":{"args":["notebook","transfer"]}}` + "\n" +
+			`{"id":"s3","dir":"out","source":"cli","command":"archivist search","result":{"results":[]}}` + "\n"
+		if err := os.WriteFile(logPath, []byte(log), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		run := t.TempDir()
+		cmd := exec.Command("bash", filepath.Join(root, "scripts", "efficacy-logs.sh"), run, "with", dbPath)
+		cmd.Env = append(os.Environ(), "EFFICACY_WORK="+work)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if !strings.Contains(string(out), "query: notebook transfer") {
+			t.Fatalf("got %s", out)
+		}
+	})
+	t.Run("link counts as surfaced", func(t *testing.T) {
+		log := `{"id":"s4","dir":"in","source":"cli","command":"archivist search","args":{"query":"transfer"}}` + "\n" +
+			`{"id":"s4","dir":"out","source":"cli","command":"archivist search","result":{"results":[],"links":[{"record":{"id":"rec_golden"}}]}}` + "\n"
+		if err := os.WriteFile(logPath, []byte(log), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		run := t.TempDir()
+		cmd := exec.Command("bash", filepath.Join(root, "scripts", "efficacy-logs.sh"), run, "with", dbPath)
+		cmd.Env = append(os.Environ(), "EFFICACY_WORK="+work)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if !strings.Contains(string(out), "golden_surfaced: yes") || !strings.Contains(string(out), "golden_rank: link") {
+			t.Fatalf("got %s", out)
+		}
+		if !strings.Contains(string(out), "golden_read: no") {
+			t.Fatalf("got %s", out)
+		}
+	})
+	t.Run("full search is a read", func(t *testing.T) {
+		log := `{"id":"s5","dir":"in","source":"cli","command":"archivist search","args":{"args":["notebook"],"flags":{"full":"true"}}}` + "\n" +
+			`{"id":"s5","dir":"out","source":"cli","command":"archivist search","result":{"results":[{"Record":{"ID":"rec_golden","Body":"Insert one ledger row with kind notebook-transfer."}}]}}` + "\n"
+		if err := os.WriteFile(logPath, []byte(log), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		run := t.TempDir()
+		cmd := exec.Command("bash", filepath.Join(root, "scripts", "efficacy-logs.sh"), run, "with", dbPath)
+		cmd.Env = append(os.Environ(), "EFFICACY_WORK="+work)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		if !strings.Contains(string(out), "gets: 1") || !strings.Contains(string(out), "golden_read: yes") {
+			t.Fatalf("got %s", out)
+		}
+	})
+	t.Run("paraphrase pitfall is golden", func(t *testing.T) {
+		log := `{"id":"c1","dir":"in","source":"cli","command":"archivist cite","args":{"args":["rec_pit"],"flags":{"effect":"kept the decoy off the rule"}}}` + "\n" +
+			`{"id":"c1","dir":"out","source":"cli","command":"archivist cite","result":{"id":"rec_pit"}}` + "\n"
+		if err := os.WriteFile(logPath, []byte(log), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		run := t.TempDir()
+		cmd := exec.Command("bash", filepath.Join(root, "scripts", "efficacy-logs.sh"), run, "with", dbPath)
+		cmd.Env = append(os.Environ(), "EFFICACY_WORK="+work)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		text := string(out)
+		if !strings.Contains(text, "golden_cited: yes") || !strings.Contains(text, "rec_pit") {
+			t.Fatalf("got %s", out)
+		}
+		if strings.Contains(text, "rec_token") {
+			t.Fatalf("token-only id counted as golden\n%s", out)
+		}
+	})
+}
+
+func TestSummaryIgnoresHarnessHiddenPass(t *testing.T) {
+	root := repoRoot(t)
+	run := t.TempDir()
+	files := map[string]string{
+		"with-score.txt":    "hidden: pass\nharness: archive mtime changed\n",
+		"plan-score.txt":    "hidden: pass\ngolden_surfaced: harness\n",
+		"control-score.txt": "hidden: pass\n",
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(run, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("bash", filepath.Join(root, "scripts", "efficacy-summary.sh"), run)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	text := string(out)
+	if !strings.Contains(text, "with: hidden pass 0/1") || !strings.Contains(text, "plan: hidden pass 0/1") || !strings.Contains(text, "control: hidden pass 1/1") {
+		t.Fatalf("got %s", out)
+	}
+	if !strings.Contains(text, "| with | invalid |") || !strings.Contains(text, "| plan | invalid |") {
+		t.Fatalf("got %s", out)
+	}
+}
+
+func TestHistoryReadIgnoresWorktreeDiff(t *testing.T) {
+	root, work := preparedWork(t)
+	logCmd := exec.Command("bash", "-c", `set -euo pipefail; source "$1/scripts/efficacy-paths.sh"; efficacy_commands_log`, "bash", root)
+	logCmd.Env = append(os.Environ(), "EFFICACY_WORK="+work)
+	logOut, err := logCmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	logPath := strings.TrimSpace(string(logOut))
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(logPath, []byte("{\"source\":\"cli\",\"command\":\"archivist search\"}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	score := func(t *testing.T, id, command string) string {
+		t.Helper()
+		dir := filepath.Join(home, ".cursor", "projects", "p")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		line := fmt.Sprintf("{\"message\":{\"content\":[{\"type\":\"tool_use\",\"input\":{\"command\":%q}}]}}\n", command)
+		if err := os.WriteFile(filepath.Join(dir, id+".jsonl"), []byte(line), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		run := t.TempDir()
+		for _, name := range []string{"with-wall-start.txt", "with-wall-end.txt"} {
+			body := "1\n"
+			if strings.Contains(name, "end") {
+				body = "2\n"
+			}
+			if err := os.WriteFile(filepath.Join(run, name), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.Command("bash", filepath.Join(root, "scripts", "efficacy-score.sh"), run, "with", "--agent", id)
+		cmd.Env = append(os.Environ(), "EFFICACY_WORK="+work, "HOME="+home)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return string(out)
+	}
+	if got := score(t, "diff-agent", "git diff && git grep transfer && git checkout main && git restore README.md"); !strings.Contains(got, "history_read: no") {
+		t.Fatalf("got %s", got)
+	}
+	if got := score(t, "log-agent", "git log -1 -- README.md"); !strings.Contains(got, "history_read: yes") {
+		t.Fatalf("got %s", got)
+	}
+}
+
+func TestReviewTextUsesResultNotPrompt(t *testing.T) {
+	root := repoRoot(t)
+	dir := t.TempDir()
+	in := filepath.Join(dir, "review.json")
+	out := filepath.Join(dir, "review.md")
+	verdict := "## Judgment\nwith: reasonable Keeps the id.\nplan: not reasonable Copies.\ncontrol: not reasonable Copies.\n"
+	raw := `{"content":"` + strings.Repeat("prompt ", 400) + `with: reasonable","result":` + jsonString(verdict) + `}`
+	if err := os.WriteFile(in, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("python3", filepath.Join(root, "scripts", "efficacy-review-text.py"), in, out)
+	if msg, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, msg)
+	}
+	got, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != verdict {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestReviewTextRejectsPromptDump(t *testing.T) {
+	root := repoRoot(t)
+	dir := t.TempDir()
+	in := filepath.Join(dir, "review.json")
+	out := filepath.Join(dir, "review.md")
+	raw := `{"result":"You are an independent reviewer.\nwith: reasonable or with: not reasonable\n"}`
+	if err := os.WriteFile(in, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("python3", filepath.Join(root, "scripts", "efficacy-review-text.py"), in, out)
+	msg, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatal("expected fail")
+	}
+	if !strings.Contains(string(msg), "missing judgment for plan") {
+		t.Fatalf("got %s", msg)
+	}
+}
+
+func jsonString(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '\\', '"':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case '\n':
+			b.WriteString(`\n`)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }

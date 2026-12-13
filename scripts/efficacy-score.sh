@@ -162,7 +162,7 @@ ids = sys.argv[4:]
 if not ids:
     sys.exit("harness: missing --agent")
 pat = re.compile(
-    r"\bgit\b.*\b(log|show|blame|diff|grep|cat-file|checkout|restore|rev-list|reflog|stash)\b|origin\.git|\.git/"
+    r"\bgit\b.*\b(log|show|blame|cat-file|rev-list|reflog|stash)\b|origin\.git|\.git/"
 )
 path_archivist = re.compile(r"(?<![\w./])archivist\b")
 files = []

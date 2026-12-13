@@ -371,33 +371,7 @@ judge_solutions() {
   "$root/scripts/efficacy-wall.sh" "$R" review start
   run_turn review "$prompt" "$R"
   "$root/scripts/efficacy-wall.sh" "$R" review end
-  python3 - "$R/review.json" "$R/review.md" <<'PY'
-import json, pathlib, sys
-src, dest = sys.argv[1:]
-raw = pathlib.Path(src).read_text(errors="replace")
-text = ""
-try:
-    obj = json.loads(raw)
-except ValueError:
-    obj = None
-def walk(o):
-    global text
-    if isinstance(o, dict):
-        for k in ("result", "text", "content"):
-            v = o.get(k)
-            if isinstance(v, str) and len(v) > len(text):
-                text = v
-        for v in o.values():
-            walk(v)
-    elif isinstance(o, list):
-        for v in o:
-            walk(v)
-if obj is not None:
-    walk(obj)
-if not text.strip():
-    text = raw
-pathlib.Path(dest).write_text(text if text.endswith("\n") else text + "\n")
-PY
+  python3 "$root/scripts/efficacy-review-text.py" "$R/review.json" "$R/review.md"
   echo "review: $R/review.md" >&2
   cat "$R/review.md"
 }

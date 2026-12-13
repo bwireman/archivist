@@ -34,7 +34,7 @@ Wall stamps: the run script calls `efficacy-wall.sh`. Score fails without both f
 3. Wall, `agent`, wall end. With and plan get `prompts/cli.md` before the task prompt. Control gets `prompts/feature.md` only. Plan: `accept`, then `continue` until no phase line is `Status: pending` (at most 4).
 4. `./scripts/efficacy-score.sh <run> <arm> <arm>.db --agent <id>...`
 
-After the arms that were requested, if any of `with.patch`, `plan.patch`, or `control.patch` is non-empty, the run launches one more agent on `prompts/review.md` plus those diffs. It writes `review.md` and prints that judgment. The reviewer does not see which arm had Archivist.
+After the arms that were requested, if any of `with.patch`, `plan.patch`, or `control.patch` is non-empty, the run launches one more agent on `prompts/review.md` plus those diffs. `review.md` is that agent's `result` text. The run fails unless with, plan, and control each have a `reasonable` or `not reasonable` line. The reviewer does not see which arm had Archivist.
 
 Seed, with, and plan fail unless `commands.log` has `source` `cli` and not `mcp`.
 
