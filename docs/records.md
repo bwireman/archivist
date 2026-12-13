@@ -59,7 +59,7 @@ Use `--type feature` (or MCP `search` with `type=feature`) when looking up how a
 | `archivist publish <name>` | no | Bundle + configured shell command |
 | `archivist mcp` | optional | MCP server (primary agent API) |
 | `archivist skills install --target cursor` | no | Always-on rules + on-demand skills |
-| `archivist status` | no | Archive + queue status for `~/.archivist/archive.db`. |
+| `archivist status` | no | Archive and queue status for `~/.archivist/archive.db`, listing every registered checkout. |
 
 ## Optional markdown export
 

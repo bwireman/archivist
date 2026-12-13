@@ -965,6 +965,34 @@ func (s *Store) RecordCount() (int, error) {
 	return n, err
 }
 
+// RecordCountsByCheckout is one count per stored checkout spelling, including "".
+func (s *Store) RecordCountsByCheckout() (map[string]int, error) {
+	return s.countsByCheckout(`SELECT checkout, COUNT(*) FROM records GROUP BY checkout`)
+}
+
+// FileCountsByCheckout is one count per stored checkout spelling, including "".
+func (s *Store) FileCountsByCheckout() (map[string]int, error) {
+	return s.countsByCheckout(`SELECT checkout, COUNT(*) FROM files GROUP BY checkout`)
+}
+
+func (s *Store) countsByCheckout(query string) (map[string]int, error) {
+	rows, err := s.db.Query(query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var checkout string
+		var n int
+		if err := rows.Scan(&checkout, &n); err != nil {
+			return nil, err
+		}
+		out[checkout] = n
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) SetRecordVector(recordID, model string, embedding []float32) error {
 	blob := encodeEmbedding(embedding)
 	_, err := s.db.Exec(`

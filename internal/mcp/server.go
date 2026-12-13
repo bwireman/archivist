@@ -23,6 +23,7 @@ import (
 	"github.com/bwireman/archivist/internal/record"
 	"github.com/bwireman/archivist/internal/retrieve"
 	"github.com/bwireman/archivist/internal/review"
+	"github.com/bwireman/archivist/internal/status"
 	"github.com/bwireman/archivist/internal/store"
 	"github.com/bwireman/archivist/internal/trace"
 	"github.com/bwireman/archivist/internal/version"
@@ -166,7 +167,7 @@ func (s *Server) MCPServer() *mcpserver.MCPServer {
 	), s.toolCite)
 	srv.AddTool(mcp.NewTool("status",
 		annotate("Archive status", true, false, true),
-		mcp.WithDescription("Archive and embedder status (record count, queue depth, Ollama health, missing_vectors, embed_giveups). When reindex is set, call index before trusting the code map."),
+		mcp.WithDescription("Archive and embedder status for every registered checkout (record count, code files, last indexed, queue depth, Ollama health, missing_vectors, embed_giveups). When reindex is set, call index before trusting that checkout's code map."),
 	), s.toolStatus)
 	srv.AddTool(mcp.NewTool("review",
 		annotate("Review archive", true, false, true),
@@ -722,52 +723,15 @@ func (s *Server) toolReview(_ context.Context, req mcp.CallToolRequest) (*mcp.Ca
 	return jsonResult(rep)
 }
 
-func (s *Server) toolStatus(_ context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+func (s *Server) toolStatus(ctx context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	if s == nil || s.DB == nil {
 		return mcp.NewToolResultError("archive is not open"), nil
 	}
-	health := embed.CheckHealth(context.Background(), s.Cfg)
-	count, _ := s.DB.RecordCount()
-	queue, _ := s.DB.EmbedWorkDepth()
-	missing, giveups, err := store.AppendEmbedGaps(s.DB, "", []store.EmbedGap{}, []store.EmbedGap{})
+	rep, err := status.Collect(ctx, s.DB, s.Cfg, s.RepoRoot)
 	if err != nil {
 		return mcp.NewToolResultError(err.Error()), nil
 	}
-	checkout := s.RepoRoot
-	if checkout != "" {
-		checkout, err = config.Canonical(checkout)
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
-		}
-	}
-	fileCount, _ := s.DB.CheckoutFileCount(checkout)
-	lastIdx, hasIdx, _ := s.DB.CheckoutIndexedAt(checkout)
-	status := map[string]any{
-		"version":         version.String(),
-		"record_count":    count,
-		"file_count":      fileCount,
-		"queue_depth":     queue,
-		"embedder_ok":     health.EmbedderOK,
-		"missing_vectors": missing,
-		"embed_giveups":   giveups,
-	}
-	if hasIdx {
-		status["last_indexed_at"] = lastIdx.UTC().Format(time.RFC3339)
-	}
-	if files, err := s.DB.FileEmbedGiveups(); err != nil {
-		return mcp.NewToolResultError(err.Error()), nil
-	} else if len(files) > 0 {
-		status["file_embed_giveups"] = files
-	}
-	if health.EmbedderError != "" {
-		status["embedder_error"] = health.EmbedderError
-	}
-	if prompt, err := index.ReindexPrompt(s.DB, checkout); err != nil {
-		return mcp.NewToolResultError(err.Error()), nil
-	} else if prompt != "" {
-		status["reindex"] = prompt
-	}
-	return jsonResult(status)
+	return jsonResult(rep.MCP())
 }
 
 func ServeStdio(s *Server) error {

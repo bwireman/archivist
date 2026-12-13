@@ -216,6 +216,31 @@ func (s *Store) RegisterCheckout(path, dir string) error {
 	return err
 }
 
+// ListCheckouts returns registered repository paths ordered by path.
+// A database without the table returns an empty list.
+func (s *Store) ListCheckouts() ([]string, error) {
+	if s == nil || s.db == nil {
+		return nil, nil
+	}
+	rows, err := s.db.Query(`SELECT path FROM checkouts ORDER BY path`)
+	if noSuchTable(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		out = append(out, path)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) HasCheckout(path string) (bool, error) {
 	if s == nil || s.db == nil || path == "" {
 		return false, nil

@@ -38,7 +38,7 @@ archivist init
 
 `archivist skills install --user` is the setup path: skills under `~/.agents/skills` and one `archivist` entry in `~/.cursor/mcp.json`. `archivist init` in a repo registers that checkout. `archivist import` is optional. `archivist skills install --target cursor` still installs into one checkout and is not the setup path.
 
-From another directory: `archivist --path /path/to/your/repo status`.
+`archivist status` lists every registered checkout. `--path` selects the process checkout.
 
 ## MCP
 

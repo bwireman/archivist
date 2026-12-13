@@ -11,10 +11,10 @@ import (
 
 	"github.com/bwireman/archivist/internal/config"
 	"github.com/bwireman/archivist/internal/embed"
-	"github.com/bwireman/archivist/internal/index"
 	"github.com/bwireman/archivist/internal/record"
 	"github.com/bwireman/archivist/internal/retrieve"
 	"github.com/bwireman/archivist/internal/skills"
+	"github.com/bwireman/archivist/internal/status"
 	"github.com/bwireman/archivist/internal/store"
 	"github.com/bwireman/archivist/internal/version"
 	"github.com/spf13/cobra"
@@ -311,7 +311,7 @@ func newStatusCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "status",
-		Short: "Show archive and embedder status",
+		Short: "Show archive status for every registered repo",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			root, cfg, err := loadEnv()
 			if err != nil {
@@ -323,82 +323,16 @@ func newStatusCmd() *cobra.Command {
 			}
 			defer db.Close()
 
-			health := embed.CheckHealth(cmd.Context(), cfg)
-			recCount, _ := db.RecordCount()
-			fileCount, _ := db.CheckoutFileCount(root)
-			queue, _ := db.EmbedWorkDepth()
-			lastIdx, hasIdx, _ := db.CheckoutIndexedAt(root)
-
-			type status struct {
-				Version          string             `json:"version"`
-				EmbedderOK       bool               `json:"embedder_ok"`
-				EmbedderError    string             `json:"embedder_error,omitempty"`
-				RecordCount      int                `json:"record_count"`
-				FileCount        int                `json:"file_count"`
-				QueueDepth       int                `json:"queue_depth"`
-				LastIndexedAt    string             `json:"last_indexed_at,omitempty"`
-				Reindex          string             `json:"reindex,omitempty"`
-				MissingVectors   []store.EmbedGap   `json:"missing_vectors"`
-				EmbedGiveups     []store.EmbedGap   `json:"embed_giveups"`
-				FileEmbedGiveups []store.FileGiveup `json:"file_embed_giveups,omitempty"`
-			}
-			missing, giveups, err := store.AppendEmbedGaps(db, "", []store.EmbedGap{}, []store.EmbedGap{})
+			rep, err := status.Collect(cmd.Context(), db, cfg, root)
 			if err != nil {
 				return err
 			}
-			s := status{
-				Version:        version.Version,
-				EmbedderOK:     health.EmbedderOK,
-				EmbedderError:  health.EmbedderError,
-				RecordCount:    recCount,
-				FileCount:      fileCount,
-				QueueDepth:     queue,
-				MissingVectors: missing,
-				EmbedGiveups:   giveups,
-			}
-			if hasIdx {
-				s.LastIndexedAt = lastIdx.Format("2006-01-02 15:04:05 UTC")
-			}
-			s.Reindex, err = index.ReindexPrompt(db, root)
-			if err != nil {
-				return err
-			}
-			s.FileEmbedGiveups, _ = db.FileEmbedGiveups()
-			noteResult(cmd, s)
+			noteResult(cmd, rep.CLI())
 			out := cmd.OutOrStdout()
 			if asJSON {
-				return writeIndentedJSON(out, s)
+				return writeIndentedJSON(out, rep.CLI())
 			}
-			fmt.Fprintf(out, "Version: %s\n", version.String())
-			fmt.Fprintf(out, "Embeddings (Ollama): ")
-			if s.EmbedderOK {
-				fmt.Fprintln(out, "ok")
-			} else {
-				fmt.Fprintln(out, "unavailable -", s.EmbedderError)
-			}
-			fmt.Fprintf(out, "Records: %d, code files: %d\n", s.RecordCount, s.FileCount)
-			fmt.Fprintf(out, "Embed queue: %d\n", s.QueueDepth)
-			for _, g := range s.MissingVectors {
-				fmt.Fprintf(out, "No vector: %s %s\n", g.ID, g.Title)
-				if g.Archive != "" {
-					fmt.Fprintf(out, "  %s\n", g.Archive)
-				}
-			}
-			for _, g := range s.EmbedGiveups {
-				fmt.Fprintf(out, "Embed gave up: %s %s\n", g.ID, g.Title)
-				if g.Archive != "" {
-					fmt.Fprintf(out, "  %s\n", g.Archive)
-				}
-			}
-			for _, g := range s.FileEmbedGiveups {
-				fmt.Fprintf(out, "File embed gave up: %s %s\n", g.Path, g.Error)
-			}
-			if hasIdx {
-				fmt.Fprintf(out, "Last indexed: %s\n", s.LastIndexedAt)
-			}
-			if s.Reindex != "" {
-				fmt.Fprintln(out, s.Reindex)
-			}
+			rep.Write(out)
 			return nil
 		},
 	}

@@ -3,6 +3,8 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -37,10 +39,10 @@ func TestStatusListsExtraSeparatelyWhenReadOnly(t *testing.T) {
 	}
 	var got struct {
 		RecordCount int `json:"record_count"`
-		Extras      []struct {
+		Repos       []struct {
 			Root        string `json:"root"`
 			RecordCount int    `json:"record_count"`
-		} `json:"extras"`
+		} `json:"repos"`
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
 		t.Fatalf("%v\n%s", err, stdout.String())
@@ -48,8 +50,14 @@ func TestStatusListsExtraSeparatelyWhenReadOnly(t *testing.T) {
 	if got.RecordCount != 1 {
 		t.Fatalf("record_count %d", got.RecordCount)
 	}
-	if len(got.Extras) != 0 {
-		t.Fatalf("extras %+v", got.Extras)
+	extraCanon, err := config.Canonical(extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, repo := range got.Repos {
+		if repo.Root == extraCanon {
+			t.Fatalf("unregistered checkout listed: %+v", got.Repos)
+		}
 	}
 }
 
@@ -91,7 +99,7 @@ func TestStatusPromptsWhenCodeMapIsOld(t *testing.T) {
 	}
 }
 
-func TestStatusFileCountAndIndexedAtAreThisCheckout(t *testing.T) {
+func TestStatusListsEveryRegisteredCheckout(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	root := t.TempDir()
@@ -146,17 +154,33 @@ func TestStatusFileCountAndIndexedAtAreThisCheckout(t *testing.T) {
 		t.Fatalf("%v\n%s", err, stderr.String())
 	}
 	var got struct {
-		FileCount     int    `json:"file_count"`
-		LastIndexedAt string `json:"last_indexed_at"`
+		FileCount int `json:"file_count"`
+		Repos     []struct {
+			Root          string `json:"root"`
+			FileCount     int    `json:"file_count"`
+			LastIndexedAt string `json:"last_indexed_at"`
+		} `json:"repos"`
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.FileCount != 1 {
-		t.Fatalf("file_count %d\n%s", got.FileCount, stdout.String())
+	if got.FileCount != 0 {
+		t.Fatalf("top-level file_count %d\n%s", got.FileCount, stdout.String())
 	}
-	if got.LastIndexedAt != now.Format("2006-01-02 15:04:05 UTC") {
-		t.Fatalf("last_indexed_at %q want %s\n%s", got.LastIndexedAt, now.Format(time.RFC3339), stdout.String())
+	want := map[string]string{
+		canon:      now.Format("2006-01-02 15:04:05 UTC"),
+		otherCanon: otherWhen.Format("2006-01-02 15:04:05 UTC"),
+	}
+	if len(got.Repos) != len(want) {
+		t.Fatalf("repos %+v", got.Repos)
+	}
+	for _, repo := range got.Repos {
+		if repo.FileCount != 1 {
+			t.Fatalf("file_count %+v", repo)
+		}
+		if repo.LastIndexedAt != want[repo.Root] {
+			t.Fatalf("last_indexed_at %+v want %s\n%s", repo, want[repo.Root], stdout.String())
+		}
 	}
 }
 
@@ -178,7 +202,19 @@ func TestStatusFallsBackToHomeMetaWhenCheckoutEmpty(t *testing.T) {
 	if err := db.SetMeta(store.MetaLastIndexedAt, when.Format(time.RFC3339)); err != nil {
 		t.Fatal(err)
 	}
+	other := t.TempDir()
+	otherCanon, err := config.Canonical(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RegisterCheckout(otherCanon, config.CheckoutHex(otherCanon)); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rootCanon, err := config.Canonical(root)
+	if err != nil {
 		t.Fatal(err)
 	}
 	cmd := NewRoot()
@@ -190,14 +226,93 @@ func TestStatusFallsBackToHomeMetaWhenCheckoutEmpty(t *testing.T) {
 		t.Fatalf("%v\n%s", err, stderr.String())
 	}
 	var got struct {
-		FileCount     int    `json:"file_count"`
-		LastIndexedAt string `json:"last_indexed_at"`
+		Repos []struct {
+			Root          string `json:"root"`
+			FileCount     int    `json:"file_count"`
+			LastIndexedAt string `json:"last_indexed_at"`
+			Reindex       string `json:"reindex"`
+		} `json:"repos"`
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.FileCount != 0 || got.LastIndexedAt != when.Format("2006-01-02 15:04:05 UTC") {
-		t.Fatalf("status %+v\n%s", got, stdout.String())
+	if len(got.Repos) != 2 {
+		t.Fatalf("repos %+v\n%s", got.Repos, stdout.String())
+	}
+	for _, repo := range got.Repos {
+		switch repo.Root {
+		case rootCanon:
+			if repo.FileCount != 0 || repo.LastIndexedAt != when.Format("2006-01-02 15:04:05 UTC") {
+				t.Fatalf("process checkout %+v\n%s", repo, stdout.String())
+			}
+		case otherCanon:
+			if repo.FileCount != 0 || repo.LastIndexedAt != "" || repo.Reindex != "" {
+				t.Fatalf("other checkout inherited legacy map %+v", repo)
+			}
+		default:
+			t.Fatalf("unexpected repo %+v", repo)
+		}
+	}
+}
+
+func TestStatusCountsSymlinkSpelling(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	root := t.TempDir()
+	ensureQueryStores(t, root)
+	canon, err := config.Canonical(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(canon, link); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(config.StorePath(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	when := time.Now().UTC().Truncate(time.Second)
+	homeWhen := when.Add(-3 * time.Hour)
+	if err := db.ReplaceFileMap(store.FileRecord{
+		Checkout: link, Path: "a.go", ContentHash: "a", IndexedAt: when,
+	}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetCheckoutMeta(link, store.MetaLastIndexedAt, when.Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetMeta(store.MetaLastIndexedAt, homeWhen.Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := NewRoot()
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"--path", root, "status", "--json"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("%v\n%s", err, stderr.String())
+	}
+	var got struct {
+		Repos []struct {
+			Root          string `json:"root"`
+			FileCount     int    `json:"file_count"`
+			LastIndexedAt string `json:"last_indexed_at"`
+		} `json:"repos"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Repos) != 1 || got.Repos[0].Root != canon {
+		t.Fatalf("repos %+v", got.Repos)
+	}
+	repo := got.Repos[0]
+	if repo.FileCount != 1 || repo.LastIndexedAt != when.Format("2006-01-02 15:04:05 UTC") {
+		t.Fatalf("alias spelling dropped: %+v\n%s", repo, stdout.String())
 	}
 }
 

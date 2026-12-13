@@ -12,7 +12,13 @@ import (
 // extractor than this binary. checkout is the canonical checkout path;
 // an empty checkout reads the legacy global meta row. A newer stored map
 // is left alone. A checkout with no files and no version stays quiet.
+// Rows left at checkout "" are consulted when this checkout has none.
 func ReindexPrompt(st *store.Store, checkout string) (string, error) {
+	return ReindexPromptFor(st, checkout, true)
+}
+
+// ReindexPromptFor skips rows stored at checkout "" when legacy is false.
+func ReindexPromptFor(st *store.Store, checkout string, legacy bool) (string, error) {
 	if st == nil {
 		return "", nil
 	}
@@ -29,7 +35,7 @@ func ReindexPrompt(st *store.Store, checkout string) (string, error) {
 	}
 	// swapCheckoutSchema keeps pre-checkout rows at checkout '' and the
 	// version in home meta. A named checkout with no rows still needs that prompt.
-	if !ok && n == 0 && checkout != "" {
+	if legacy && !ok && n == 0 && checkout != "" {
 		legacyRaw, legacyOK, legacyN, err := lookupCodemap(st, "")
 		if err != nil {
 			return "", err

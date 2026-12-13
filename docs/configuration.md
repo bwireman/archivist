@@ -43,7 +43,7 @@
 
 SQLite for every checkout, plus global and dev, is `~/.archivist/archive.db`. A repo row has `checkout` set to that repo's canonical path. Global and dev rows use an empty checkout. Settings are `~/.archivist/config.json`. `commands.log` and plans live under `~/.archivist/checkouts/<sha256>/`.
 
-Search, get, and status read that one database. A search hit includes `checkout` when the row has one.
+Search, get, and status read that one database. A search hit includes `checkout` when the row has one. `archivist status` lists every checkout registered in that file.
 
 ## Publish destinations
 

@@ -539,8 +539,15 @@ func TestCheckIgnoresExtraAndCiteRememberStatusUseIt(t *testing.T) {
 	if _, ok := status["record_count"]; !ok {
 		t.Fatalf("status %#v", status)
 	}
-	if _, ok := status["file_count"]; !ok {
+	repos, _ := status["repos"].([]any)
+	if len(repos) == 0 {
 		t.Fatalf("status %#v", status)
+	}
+	for _, row := range repos {
+		repo, _ := row.(map[string]any)
+		if _, ok := repo["file_count"]; !ok {
+			t.Fatalf("repo %#v", repo)
+		}
 	}
 }
 
@@ -1048,7 +1055,7 @@ func assertJSONKeys(t *testing.T, m map[string]any, want ...string) {
 	}
 }
 
-func TestMCPStatusFileCountIsThisCheckout(t *testing.T) {
+func TestMCPStatusListsEveryRegisteredCheckout(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	root := t.TempDir()
 	other := t.TempDir()
@@ -1072,26 +1079,39 @@ func TestMCPStatusFileCountIsThisCheckout(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
+	otherWhen := now.Add(-time.Hour)
 	if err := db.ReplaceFileMap(store.FileRecord{
 		Checkout: canon, Path: "a.go", ContentHash: "a", IndexedAt: now,
 	}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.ReplaceFileMap(store.FileRecord{
-		Checkout: otherCanon, Path: "b.go", ContentHash: "b", IndexedAt: now,
+		Checkout: otherCanon, Path: "b.go", ContentHash: "b", IndexedAt: otherWhen,
 	}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.SetCheckoutMeta(canon, store.MetaLastIndexedAt, now.Format(time.RFC3339)); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.SetCheckoutMeta(otherCanon, store.MetaLastIndexedAt, otherWhen.Format(time.RFC3339)); err != nil {
+		t.Fatal(err)
+	}
 	s := New(canon, config.Default(), db, nil)
 	status := callTool(t, s, "status", map[string]any{}).(map[string]any)
-	if status["file_count"] != float64(1) {
-		t.Fatalf("file_count %#v", status["file_count"])
+	repos, _ := status["repos"].([]any)
+	if len(repos) != 2 {
+		t.Fatalf("repos %#v", status["repos"])
 	}
-	if status["last_indexed_at"] != now.Format(time.RFC3339) {
-		t.Fatalf("last_indexed_at %#v", status["last_indexed_at"])
+	want := map[string]string{
+		canon:      now.Format(time.RFC3339),
+		otherCanon: otherWhen.Format(time.RFC3339),
+	}
+	for _, row := range repos {
+		repo, _ := row.(map[string]any)
+		root, _ := repo["root"].(string)
+		if repo["file_count"] != float64(1) || repo["last_indexed_at"] != want[root] {
+			t.Fatalf("repo %#v", repo)
+		}
 	}
 }
 
