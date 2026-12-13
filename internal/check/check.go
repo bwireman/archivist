@@ -3,6 +3,7 @@ package check
 
 import (
 	"context"
+	"strconv"
 	"strings"
 
 	"github.com/bwireman/archivist/internal/embed"
@@ -221,54 +222,15 @@ func splitQuotedGitDiffPaths(rest string) (string, string, bool) {
 }
 
 func splitQuoted(s string) (string, string, bool) {
-	if !strings.HasPrefix(s, "\"") {
+	prefix, err := strconv.QuotedPrefix(s)
+	if err != nil {
 		return "", s, false
 	}
-	var b strings.Builder
-	for i := 1; i < len(s); i++ {
-		c := s[i]
-		if c == '"' {
-			return b.String(), s[i+1:], true
-		}
-		if c != '\\' {
-			b.WriteByte(c)
-			continue
-		}
-		if i+1 >= len(s) {
-			return "", s, false
-		}
-		i++
-		switch s[i] {
-		case '\\', '"':
-			b.WriteByte(s[i])
-		case 'n':
-			b.WriteByte('\n')
-		case 't':
-			b.WriteByte('\t')
-		case 'a':
-			b.WriteByte('\a')
-		case 'b':
-			b.WriteByte('\b')
-		case 'f':
-			b.WriteByte('\f')
-		case 'r':
-			b.WriteByte('\r')
-		case 'v':
-			b.WriteByte('\v')
-		default:
-			if s[i] < '0' || s[i] > '7' {
-				b.WriteByte(s[i])
-				continue
-			}
-			val := int(s[i] - '0')
-			for n := 0; n < 2 && i+1 < len(s) && s[i+1] >= '0' && s[i+1] <= '7'; n++ {
-				i++
-				val = val*8 + int(s[i]-'0')
-			}
-			b.WriteByte(byte(val))
-		}
+	unquoted, err := strconv.Unquote(prefix)
+	if err != nil {
+		return "", s, false
 	}
-	return "", s, false
+	return unquoted, s[len(prefix):], true
 }
 
 func unique(items []string) []string {

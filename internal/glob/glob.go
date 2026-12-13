@@ -29,9 +29,8 @@ func MatchAnyPattern(path string, patterns []string) bool {
 	return false
 }
 
-// matchDoubleStar matches ** across directories. Each ** is a whole path
-// segment and may match zero or more segments, including another ** later
-// in the same pattern. * inside a segment still does not cross slashes.
+// matchDoubleStar treats each ** segment as zero or more path segments,
+// including a later ** in the same pattern.
 func matchDoubleStar(path, pattern string) bool {
 	return matchParts(splitPath(path), splitPath(pattern))
 }

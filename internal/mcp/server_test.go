@@ -1172,15 +1172,10 @@ func TestToolUpdateAndRetire(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	s := New(repo, config.Default(), db, nil)
-	remember := mcp.CallToolRequest{}
-	remember.Params.Arguments = map[string]any{
+	callTool(t, s, "remember", map[string]any{
 		"type": "rule", "scope": "repo", "title": "Keep title", "body": "Original.",
 		"severity": "must", "applies_to": "internal/check/**", "checkout": repo,
-	}
-	res, err := s.toolRemember(context.Background(), remember)
-	if err != nil || res.IsError {
-		t.Fatalf("remember %v %+v", err, res)
-	}
+	})
 	rec, err := s.Archive.Get("keep-title")
 	if err != nil {
 		t.Fatal(err)
@@ -1188,7 +1183,7 @@ func TestToolUpdateAndRetire(t *testing.T) {
 
 	missing := mcp.CallToolRequest{}
 	missing.Params.Arguments = map[string]any{"id": "rec_missing", "title": "Nope"}
-	res, err = s.toolUpdate(context.Background(), missing)
+	res, err := s.toolUpdate(context.Background(), missing)
 	if err != nil || !res.IsError || !strings.Contains(toolErrText(res), "record not found") {
 		t.Fatalf("missing update %v %+v", err, res)
 	}
@@ -1207,14 +1202,9 @@ func TestToolUpdateAndRetire(t *testing.T) {
 		t.Fatalf("bad update changed the row: %+v", kept)
 	}
 
-	update := mcp.CallToolRequest{}
-	update.Params.Arguments = map[string]any{
+	callTool(t, s, "update", map[string]any{
 		"id": rec.ID, "title": "", "body": "Rewritten.", "applies_to": "",
-	}
-	res, err = s.toolUpdate(context.Background(), update)
-	if err != nil || res.IsError {
-		t.Fatalf("update %v %+v", err, res)
-	}
+	})
 	kept, err = s.Archive.Get(rec.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -1223,12 +1213,7 @@ func TestToolUpdateAndRetire(t *testing.T) {
 		t.Fatalf("empty fields should leave title and applies_to: %+v", kept)
 	}
 
-	retire := mcp.CallToolRequest{}
-	retire.Params.Arguments = map[string]any{"id": rec.ID, "superseded_by": "rec_next"}
-	res, err = s.toolRetire(context.Background(), retire)
-	if err != nil || res.IsError {
-		t.Fatalf("retire %v %+v", err, res)
-	}
+	callTool(t, s, "retire", map[string]any{"id": rec.ID, "superseded_by": "rec_next"})
 	kept, err = s.Archive.Get(rec.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -1238,11 +1223,13 @@ func TestToolUpdateAndRetire(t *testing.T) {
 	}
 
 	closed := &Server{}
+	update := mcp.CallToolRequest{}
+	update.Params.Arguments = map[string]any{"id": rec.ID, "body": "Rewritten."}
 	res, err = closed.toolUpdate(context.Background(), update)
 	if err != nil || !res.IsError || !strings.Contains(toolErrText(res), "archive is not open") {
 		t.Fatalf("closed update %v %+v", err, res)
 	}
-	res, err = closed.toolRetire(context.Background(), retire)
+	res, err = closed.toolRetire(context.Background(), update)
 	if err != nil || !res.IsError || !strings.Contains(toolErrText(res), "archive is not open") {
 		t.Fatalf("closed retire %v %+v", err, res)
 	}

@@ -68,7 +68,8 @@ func TestWriteAndWireFormats(t *testing.T) {
 			t.Errorf("missing %q\n%s", line, text)
 		}
 	}
-	if strings.Contains(text, "/empty\nLast indexed") || strings.Contains(strings.Split(text, "/empty")[1], "Last indexed") {
+	emptyAt := strings.Index(text, "/empty")
+	if emptyAt < 0 || strings.Contains(text[emptyAt:], "Last indexed") {
 		t.Fatalf("empty repo printed an index time:\n%s", text)
 	}
 	orphan := strings.Index(text, "File embed gave up: orphan.go boom")

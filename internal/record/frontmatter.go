@@ -118,7 +118,6 @@ func Serialize(r *Record) string {
 		fmt.Fprintf(&b, "provenance_commit: %s\n", r.ProvenanceCommit)
 	}
 	b.WriteString("---\n\n")
-	// Trim before the newline so trailing space is not treated as already terminated.
 	b.WriteString(strings.TrimSpace(r.Body))
 	b.WriteByte('\n')
 	return b.String()
