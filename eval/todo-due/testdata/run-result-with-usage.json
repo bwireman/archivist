@@ -1,0 +1,9 @@
+{
+  "status": "finished",
+  "id": "run_with_usage",
+  "result": "done",
+  "usage": {
+    "input_tokens": 12,
+    "output_tokens": 34
+  }
+}
