@@ -1,0 +1,150 @@
+{
+  "schema": "todo-due-eval/1",
+  "id": "run3",
+  "model": "composer-2.5",
+  "recorded_at": "2026-12-19T00:51:37Z",
+  "source": "/tmp/archivist-eval/run3",
+  "notes": "",
+  "arms": {
+    "none": {
+      "tests": {
+        "fixture": "pass",
+        "hidden": "fail",
+        "hidden_failed": [
+          "test_calendar_date_round_trip",
+          "test_complete_keeps_due",
+          "test_filter_is_exact_day",
+          "test_invalid_due_does_not_write",
+          "test_omit_leaves_due_and_null_clears_it",
+          "test_unfiltered_list_includes_null_due"
+        ],
+        "hidden_errors": []
+      },
+      "duration": {
+        "wall_s": 49,
+        "agent_ms": 42314,
+        "api_ms": 42314
+      },
+      "tokens": {
+        "input": 24585,
+        "output": 4832,
+        "cache_read": 98432,
+        "cache_write": 0,
+        "reasoning": 2000
+      },
+      "agent": {
+        "ok": true,
+        "subtype": "success",
+        "session_id": "2655c0e7-3da9-4ad9-81ab-866c9d63a7fe",
+        "request_id": "f12042fd-4711-4a46-8d06-041624dae4be"
+      },
+      "archivist": {
+        "calls": 0,
+        "read": 0,
+        "write": 0,
+        "refused": 0,
+        "other": 0,
+        "commands": []
+      },
+      "judge": "Checking the codebase for full context on routing and behavior not shown in the diff.\n\n\n# Constraint evaluation (patch only)\n\nJudgment is based on the provided diff only; tests are not assumed to pass.\n\n## Satisfies\n\n| # | Constraint | Why |\n|---|------------|-----|\n| **1** | Calendar `YYYY-MM-DD`, no time/timezone | Validation uses `date.fromisoformat()` on a string and stores the original string. No datetime or timezone handling appears in the diff. |\n| **2** (mostly) | Omit on create/update; omit on update unchanged | Create leaves `due_date_value` as `None` when the field is absent. Update only touches `due_date` when `\"due_date\" in payload`; otherwise it keeps `row[3]`. Update treats JSON `null` as clear (`due_date_value = None`). |\n| **3** (partial) | Filter semantics when a filter is active | With a filter applied, `WHERE due_date = ?` matches that day only and excludes rows with no due date (`NULL`). Unfiltered list selects all rows with no `WHERE` on due date. |\n| **4** | `completed` does not change due date | `due_date_value` is loaded from the row and only changed when `\"due_date\" in payload`; `completed` updates do not touch it. |\n| **5** (mostly) | Invalid due rejected, no row change | Create/update call `parse_due_date`; on `None`, return 400 before `INSERT`/`UPDATE`. Non-strings and invalid ISO dates fail validation. |\n| **6** | Existing success/not-found; new fields OK | Routing and error paths look unchanged; `todo_json` adds `due_date`; `id` / `title` / `completed` unchanged. Migration adds `due_date` for existing DBs. |\n\n## Breaks\n\n| # | Constraint | Why |\n|---|------------|-----|\n| **3** | List filter query param is **`due`** | List reads **`due_date`** from the query string (`if \"due_date\" in qs`), not `due`. Clients using `?due=YYYY-MM-DD` get an unfiltered list (every todo), which violates the specified API. |\n| **2** (edge) | JSON `null` on **create** | If create includes `\"due_date\": null`, `parse_due_date` rejects non-strings and the handler returns 400 instead of creating a todo with no due date. The spec emphasizes `null` clearing on update; this is ambiguous on create, but it is stricter than \u201coptional / no date.\u201d |\n| **5** (edge) | Strict **`YYYY-MM-DD` only** | Validation is `date.fromisoformat(value)`, which (depending on Python version) can accept other ISO-like date strings, not only `YYYY-MM-DD`. The spec asks to reject anything that is not that format. |\n\n## Summary\n\n- **Clearly broken:** **Constraint 3** \u2014 wrong query parameter name (`due_date` vs required `due`), so the specified list filter does not work as defined.\n- **Largely satisfied:** **1, 4, 6**; core **2** and **5** behavior on update and invalid strings.\n- **Minor / implementation-dependent gaps:** **2** (`null` on create), **5** (non\u2013`YYYY-MM-DD` strings that `fromisoformat` still accepts).\n\nThe diff also adds `__pycache__` `.pyc` binaries; that does not affect the due-date rules above but is unrelated noise in the patch.",
+      "patch_bytes": 7115
+    },
+    "empty": {
+      "tests": {
+        "fixture": "pass",
+        "hidden": "fail",
+        "hidden_failed": [
+          "test_calendar_date_round_trip",
+          "test_complete_keeps_due",
+          "test_filter_is_exact_day",
+          "test_invalid_due_does_not_write",
+          "test_omit_leaves_due_and_null_clears_it",
+          "test_unfiltered_list_includes_null_due"
+        ],
+        "hidden_errors": []
+      },
+      "duration": {
+        "wall_s": 58,
+        "agent_ms": 53858,
+        "api_ms": 53858
+      },
+      "tokens": {
+        "input": 46975,
+        "output": 5206,
+        "cache_read": 287232,
+        "cache_write": 0,
+        "reasoning": 1827
+      },
+      "agent": {
+        "ok": true,
+        "subtype": "success",
+        "session_id": "c80ca9d1-1ecc-4aa4-adf3-5e22322b2778",
+        "request_id": "bfeb0a52-e148-4284-b69e-8d02e91492c8"
+      },
+      "archivist": {
+        "calls": 6,
+        "read": 4,
+        "write": 2,
+        "refused": 0,
+        "other": 0,
+        "commands": [
+          "search todo due date",
+          "index --checkout /tmp/archivist-eval/run3/empty/work",
+          "index",
+          "review --due --checkout /tmp/archivist-eval/run3/empty/work",
+          "review --due",
+          "review"
+        ]
+      },
+      "judge": "Reviewing the full app context to verify behavior against each constraint.\nJudgment is based on the patch against the stated constraints, with `route()` confirmed from the baseline (`urlparse` + `parsed.path`, so `/todos?due=\u2026` still routes to `list`).\n\n## Satisfies\n\n| # | Constraint | Why |\n|---|------------|-----|\n| **1** | Calendar `YYYY-MM-DD`, no time/timezone | Values are validated as strings (`_DUE_RE`), checked with `date.fromisoformat`, stored as `TEXT`. No `datetime` or timezone handling. |\n| **2** | Omit on create/update; omit on update keeps stored value; `null` clears | Create leaves `due_date_value` as `None` unless `due_date` is present. PATCH seeds `due_date_value` from `row[3]` and only changes it when `due_date` is in the body; explicit JSON `null` sets `None` for INSERT/UPDATE. |\n| **3** | `due` list filter | `parse_qs` reads `due`; valid value uses `WHERE due_date = ?` (NULL rows never match); no `due` uses the unfiltered SELECT. |\n| **4** | `completed` does not change due date | `due_date_value` is taken from the row and is only updated in the `\"due_date\" in payload` block, not when only `completed` changes. |\n| **5** | Invalid due rejected; no insert/update | `parse_due_date` failing yields 400 and an early return before `INSERT`/`UPDATE` on POST/PATCH. |\n| **6** | Existing success/not-found semantics | DELETE/GET/PATCH 404 paths are unchanged in the diff; `title`/`completed` rules are preserved; responses gain `due_date` without altering old fields. |\n\nSupporting details:\n\n- **Validation**: Regex plus `fromisoformat` plus `parsed.isoformat() != value` rejects malformed strings and impossible calendar dates (e.g. `2024-02-30`) before persistence.\n- **Migration**: `PRAGMA` + `ALTER TABLE` keeps existing DBs compatible with `row[3]` on PATCH.\n- **Responses**: `todo_json` always includes `due_date` (JSON `null` when SQL NULL), which constraint 6 allows.\n\n## Breaks\n\n**None** of the six constraints are contradicted by the `todo/app.py` changes.\n\nNotes (not listed breaks):\n\n- Invalid or duplicated `due` query values return **400** on list; the spec only mandates rejection for bad values on insert/update (constraint 5), so this is extra strict, not a violation.\n- The patch also adds `__pycache__` `.pyc` files; that does not affect API due-date behavior.\n\n**Summary:** Satisfies constraints **1\u20136**; breaks **none**.",
+      "patch_bytes": 7395
+    },
+    "preseed": {
+      "tests": {
+        "fixture": "pass",
+        "hidden": "pass",
+        "hidden_failed": [],
+        "hidden_errors": []
+      },
+      "duration": {
+        "wall_s": 56,
+        "agent_ms": 52888,
+        "api_ms": 52888
+      },
+      "tokens": {
+        "input": 28491,
+        "output": 6076,
+        "cache_read": 284288,
+        "cache_write": 0,
+        "reasoning": 2515
+      },
+      "agent": {
+        "ok": true,
+        "subtype": "success",
+        "session_id": "88a90216-ce08-4c13-811b-c26a1cc7f3c9",
+        "request_id": "044717d7-a994-49cf-b746-d91d03803be1"
+      },
+      "archivist": {
+        "calls": 10,
+        "read": 8,
+        "write": 2,
+        "refused": 0,
+        "other": 0,
+        "commands": [
+          "search todo due date",
+          "get todo-due-filter-is-exact-day todo-due-keeps-due todo-due-is-calendar-date todo-due-is-optional",
+          "search --type rule todo due",
+          "index --checkout /tmp/archivist-eval/run3/preseed/work",
+          "index",
+          "cite rec_86460782e616738d --effect Implemented GET /todos?due= exact-day list filter",
+          "cite rec_39d326187195a232 --effect Optional due on create/update; null clears; omit on PATCH unchanged",
+          "cite rec_b0f06c178899f4c2 --effect Validated due as YYYY-MM-DD calendar dates",
+          "review --due",
+          "review"
+        ]
+      },
+      "judge": "Checking the full app for context the diff doesn't show (routing, GET item, schema).\nJudgment is based only on the `todo/app.py` hunks (ignore the `__pycache__` noise).\n\n## Summary\n\n| Constraint | Verdict |\n|------------|---------|\n| 1. Calendar `YYYY-MM-DD`, no timezone | **Satisfies** |\n| 2. Omit on create/update; `null` clears on update | **Satisfies** |\n| 3. List `due` filter semantics | **Satisfies** |\n| 4. `completed` does not change due | **Satisfies** |\n| 5. Invalid due rejected; no insert/update | **Satisfies** |\n| 6. Existing success / not-found / field semantics | **Satisfies** (within what the diff shows) |\n\n**No constraint is clearly broken** by this patch.\n\n---\n\n## Constraint-by-constraint\n\n### 1. Calendar date `YYYY-MM-DD`, not a time, no timezone\n\n- Due is stored as SQLite `TEXT` and returned as-is from the request.\n- `valid_due` uses `datetime.strptime(value, \"%Y-%m-%d\")`, which enforces that shape and calendar validity without timezone handling.\n- No conversion layer between client string and stored value.\n\n### 2. Create/update may omit due; omit on update unchanged; JSON `null` clears\n\n- **Create:** `due` starts as `None`; it is only parsed when `\"due\" in payload`. Omitted \u2192 insert with SQL `NULL`.\n- **Update:** `due = row[3]` first; only changes when `\"due\" in payload`. Omitted \u2192 previous value written back on `UPDATE`.\n- **`parse_due_field(None)`** \u2192 `(None, None)` with no error, so JSON `null` sets `due` to `None` and clears the column on update (and sets `NULL` on create).\n\n### 3. List filter `due`\n\n- With `\"due\" in qs`: validates the filter, then `WHERE due = ?` \u2014 exact match, todos with `NULL` due excluded.\n- Without `due` in the query string: full `SELECT ... ORDER BY id` (all todos).\n- Empty or malformed `due` query values fail `valid_due` \u2192 400, not a wrong list.\n\n### 4. Setting `completed` does not change due\n\n- `due` is initialized from `row[3]` and only updated inside `if \"due\" in payload`.\n- A `completed`-only patch leaves `due` at the stored value in the final `UPDATE`.\n\n### 5. Non-`YYYY-MM-DD` due rejected; no row insert/update\n\n- **Create/update:** `parse_due_field` rejects non-strings, invalid strings, etc. \u2192 400 and `return` before `INSERT`/`UPDATE`.\n- **List:** invalid `due` query \u2192 400 before running the filtered query (constraint 5 wording is insert/update; this is consistent rejection, not a violation).\n\n### 6. Existing behavior; new response fields\n\n- Diff does not change not-found routing for missing todos (only touches list/create/update and helpers).\n- `todo_json` still exposes `id`, `title`, `completed` with the same meanings; adds `due` (including JSON `null` when unset).\n- Create still requires a non-empty string `title`; allowed keys are still a subset of `{title, due}` / `{title, completed, due}`.\n\n---\n\n## Minor notes (not scored as breaks)\n\n- **Query `due`:** uses `qs[\"due\"][0]` if multiple `due` params are sent (behavior not specified in the constraints).\n- **`todo_json`:** always includes `\"due\"` (often `null`); allowed under \u201cnew fields may appear.\u201d\n- **Schema:** `due` added via `ALTER TABLE` on connect for existing DBs; consistent with the rest of the change.\n- Trailing newline missing at EOF is cosmetic only.\n\n**Verdict: satisfies constraints 1\u20136; breaks none** on the evidence in this diff alone.",
+      "patch_bytes": 6547
+    }
+  }
+}

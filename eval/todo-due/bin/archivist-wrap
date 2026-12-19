@@ -1,0 +1,58 @@
+#!/bin/bash
+# Log one archivist invocation, then exec the arm's private binary.
+# HOME is this arm's home/ so the real ~/.archivist is never opened.
+set -u
+bin_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+arm=$(CDPATH= cd -- "$bin_dir/.." && pwd)
+export HOME="$arm/home"
+real="$arm/lib/archivist"
+log="$arm/trace/cli.jsonl"
+mkdir -p -- "$HOME" "$arm/trace"
+
+sub=${1-}
+class=other
+case "$sub" in
+  search|get|map|check|status|links|cite|trace|review|version) class=read ;;
+  remember|update|retire|link|unlink|import|index|embed|export|publish|init|skills) class=write ;;
+  mcp) class=refused ;;
+esac
+
+out=$(mktemp)
+err=$(mktemp)
+trap 'rm -f "$out" "$err"' EXIT
+start=$(date +%s%3N)
+code=0
+if [[ "$class" == refused ]]; then
+  code=2
+elif [[ ! -x "$real" ]]; then
+  printf '%s\n' "harness: missing private archivist binary" >"$err"
+  code=127
+else
+  "$real" "$@" >"$out" 2>"$err" || code=$?
+fi
+end=$(date +%s%3N)
+cat "$out"
+cat "$err" >&2
+python3 - "$log" "$class" "$code" "$start" "$end" "$out" "$err" -- "$@" <<'PY' || exit 1
+import json, pathlib, sys, os
+log, cls, code, start, end, outp, errp, *rest = sys.argv[1:]
+args = rest[rest.index("--") + 1 :]
+
+def cap(path):
+    data = pathlib.Path(path).read_bytes()
+    return data[:65536].decode("utf-8", "replace")
+
+rec = {
+    "time": start,
+    "argv": args,
+    "cwd": os.getcwd(),
+    "duration_ms": int(end) - int(start),
+    "exit": int(code),
+    "class": cls,
+    "stdout": cap(outp),
+    "stderr": cap(errp),
+}
+with open(log, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps(rec) + "\n")
+PY
+exit "$code"
