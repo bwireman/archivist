@@ -16,8 +16,10 @@ The real `~/.archivist` mtime is recorded before any archivist command and must 
 
 ## Run
 
-`run-eval.sh <id> <model>` prepares the three arms and runs them with the `agent` CLI. The sandbox stays enabled. It uses the CLI's existing login. A key in `CURSOR_API_KEY` or `GROK_BUILD_API_KEY` is passed through when one is set. `agent --list-models` lists model ids.
+`scripts/todo-due-eval.sh <id> <model>` prepares the three arms, runs them with the `agent` CLI, and writes `runs/<id>.json`. The sandbox stays enabled. It uses the CLI's existing login. A key in `CURSOR_API_KEY` or `GROK_BUILD_API_KEY` is passed through when one is set. `agent --list-models` lists model ids. Pick a new id each time.
 
 For `empty` and `preseed`, the script writes `work/.cursor/sandbox.json` granting that arm's `home/`, `bin/`, and `lib/`, then commits those harness files so the scored diff is the agent's edit. `none` does not get that file. Each coding agent gets `HOME` set to the arm and, except for `none`, the wrapper on `PATH`. There is no `--approve-mcps` and no `--worktree`.
 
 After each agent, `score.py` writes `trace/tests.json`, `trace/patch.diff`, and `trace/judge-prompt.md`. A second `agent` in ask mode reads only that judge prompt from an empty workspace and writes `trace/judge.json`. Wall times are `trace/wall-start` and `trace/wall-end`. `trace/cli.jsonl` on `empty` and `preseed` is every Archivist call. Token counts are whatever `trace/result.json` contains.
+
+The wrapper calls `record-run.py`, which writes `runs/<id>.json` in the `todo-due-eval/1` shape from `run.schema.json`. The run directory's `meta.json` supplies the model. The record keeps tests, wall and API duration, token counts, agent status, Archivist commands, the judge text, and the patch size.

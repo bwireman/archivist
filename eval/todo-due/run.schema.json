@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "todo-due-eval/1",
+  "title": "Todo due-date eval run",
+  "type": "object",
+  "required": ["schema", "id", "model", "recorded_at", "source", "arms"],
+  "properties": {
+    "schema": {"const": "todo-due-eval/1"},
+    "id": {"type": "string", "description": "Run id, matching /tmp/archivist-eval/<id>."},
+    "model": {"type": "string", "description": "Model passed to the agent CLI."},
+    "recorded_at": {"type": "string", "description": "UTC time this record was written."},
+    "source": {"type": "string", "description": "Absolute path of the run directory."},
+    "notes": {"type": "string", "description": "Free text for a tweak or observation."},
+    "arms": {
+      "type": "object",
+      "required": ["none", "empty", "preseed"],
+      "properties": {
+        "none": {"$ref": "#/$defs/arm"},
+        "empty": {"$ref": "#/$defs/arm"},
+        "preseed": {"$ref": "#/$defs/arm"}
+      }
+    }
+  },
+  "$defs": {
+    "arm": {
+      "type": "object",
+      "required": ["tests", "duration", "tokens", "agent", "archivist", "judge", "patch_bytes"],
+      "properties": {
+        "tests": {
+          "type": "object",
+          "required": ["fixture", "hidden", "hidden_failed", "hidden_errors"],
+          "properties": {
+            "fixture": {"enum": ["pass", "fail", "missing"]},
+            "hidden": {"enum": ["pass", "fail", "missing"]},
+            "hidden_failed": {
+              "type": "array",
+              "items": {"type": "string"},
+              "description": "Hidden test method names that failed."
+            },
+            "hidden_errors": {
+              "type": "array",
+              "items": {"type": "string"},
+              "description": "Hidden tests that errored before an assertion, including a suite that did not load."
+            }
+          }
+        },
+        "duration": {
+          "type": "object",
+          "required": ["wall_s", "agent_ms", "api_ms"],
+          "properties": {
+            "wall_s": {"type": ["integer", "null"], "description": "trace/wall-end minus trace/wall-start."},
+            "agent_ms": {"type": ["integer", "null"], "description": "Agent result duration_ms."},
+            "api_ms": {"type": ["integer", "null"], "description": "Agent result duration_api_ms."}
+          }
+        },
+        "tokens": {
+          "type": "object",
+          "required": ["input", "output", "cache_read", "cache_write", "reasoning"],
+          "properties": {
+            "input": {"type": ["integer", "null"]},
+            "output": {"type": ["integer", "null"]},
+            "cache_read": {"type": ["integer", "null"]},
+            "cache_write": {"type": ["integer", "null"]},
+            "reasoning": {"type": ["integer", "null"]}
+          }
+        },
+        "agent": {
+          "type": "object",
+          "required": ["ok", "subtype", "session_id", "request_id"],
+          "properties": {
+            "ok": {"type": ["boolean", "null"]},
+            "subtype": {"type": ["string", "null"]},
+            "session_id": {"type": ["string", "null"]},
+            "request_id": {"type": ["string", "null"]}
+          }
+        },
+        "archivist": {
+          "type": "object",
+          "required": ["calls", "read", "write", "refused", "other", "commands"],
+          "properties": {
+            "calls": {"type": "integer"},
+            "read": {"type": "integer"},
+            "write": {"type": "integer"},
+            "refused": {"type": "integer"},
+            "other": {"type": "integer"},
+            "commands": {
+              "type": "array",
+              "items": {"type": "string"},
+              "description": "argv of each wrapper call, in order."
+            }
+          }
+        },
+        "judge": {"type": ["string", "null"], "description": "Ask-mode judge text."},
+        "patch_bytes": {"type": "integer"}
+      }
+    }
+  }
+}

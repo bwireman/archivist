@@ -1,12 +1,14 @@
-#!/bin/bash
-# Run the three todo due-date arms with the agent CLI. The sandbox stays enabled.
+#!/usr/bin/env bash
+# Run the three todo due-date arms and write a todo-due-eval/1 record.
+# The sandbox stays enabled. The agent CLI's existing login is used.
 set -euo pipefail
 
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+root=$(cd "$(dirname "$0")/.." && pwd)
+eval_dir="$root/eval/todo-due"
 ID=${1-}
 MODEL=${2-}
 if [[ -z "$ID" || -z "$MODEL" || "$ID" == *"/"* ]]; then
-  echo "usage: run-eval.sh <id> <model>" >&2
+  echo "usage: scripts/todo-due-eval.sh <id> <model>" >&2
   exit 2
 fi
 
@@ -20,8 +22,21 @@ if [[ -z "$AGENT" ]]; then
   exit 2
 fi
 
-python3 "$ROOT/prepare.py" "$ID"
+python3 "$eval_dir/prepare.py" "$ID"
 BASE=/tmp/archivist-eval/$ID
+python3 - "$BASE/meta.json" "$ID" "$MODEL" <<'PY'
+import json
+import sys
+from datetime import datetime, timezone
+
+path, run_id, model = sys.argv[1:]
+record = {
+    "id": run_id,
+    "model": model,
+    "started_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+}
+open(path, "w", encoding="utf-8").write(json.dumps(record, indent=2) + "\n")
+PY
 
 for arm in empty preseed; do
   ARM=$BASE/$arm
@@ -54,7 +69,7 @@ for arm in none empty preseed; do
       > "$ARM/trace/result.json"
   date -u +%s > "$ARM/trace/wall-end"
 
-  python3 "$ROOT/score.py" "$ARM"
+  python3 "$eval_dir/score.py" "$ARM"
 
   JUDGE=$(mktemp -d)
   HOME="$ARM/home" PATH=/usr/bin:/bin \
@@ -68,4 +83,4 @@ for arm in none empty preseed; do
   rm -rf "$JUDGE"
 done
 
-echo "eval $ID done under $BASE"
+python3 "$eval_dir/record-run.py" "$BASE"
