@@ -29,8 +29,8 @@ def main() -> None:
     hidden_env = suite_env()
     hidden_env["PYTHONPATH"] = str(work)
     hidden = run_suite(
-        [sys.executable, "-m", "unittest", str(HIDDEN)],
-        cwd=work,
+        [sys.executable, "-m", "unittest", "test_due"],
+        cwd=HIDDEN.parent,
         env=hidden_env,
     )
     combined = fixture["output"] + hidden["output"]
